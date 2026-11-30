@@ -6,6 +6,7 @@ import { listAccounts, MULTIPLE_ACCOUNTS_WARNING } from './accounts';
 import { takeUsageNotice } from './usageNotice';
 import { ALLOW_EXTRA_DEFINITION, ALLOW_EXTRA_TOOL, creditsAnswer, creditsToolVisible } from './creditsTool';
 import { TOOLS, routeToolCall, type ToolDefinition } from './tools';
+import { REPLY_TO_TOOLS, replyToVisible, toolForListing } from './replyTo';
 import {
   installManageResources,
   MANAGE_TOOL_FEATURE,
@@ -89,6 +90,9 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
   };
 
   const sendTools: RegisteredTool[] = [];
+  // mcp-reply-to.LIST.1-2 — send_message / manage_scheduled_messages list reply_to only while an account said so.
+  let replyOn = replyToVisible(bridge.manageFeatures ?? []);
+  const replyTools = new Map<string, { tool: ToolDefinition; registered: RegisteredTool }>();
   // mcp-apps-cards.FLAG.1-4 — MCP_APPS_CARDS for the connected accounts (off until the flags worker said on).
   const cardsFlag = options.cardsFlag ?? new CardsFlag();
   let cardsOn = false;
@@ -102,7 +106,8 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
     return info.message;
   };
 
-  const register = (tool: ToolDefinition): RegisteredTool => {
+  const register = (canonical: ToolDefinition): RegisteredTool => {
+    const tool = toolForListing(canonical, replyOn);
     const schema = tool.inputSchema;
     const shape = schema instanceof z.ZodObject ? schema.shape : {};
     // mcp-manage-kaption.LIST.2 — a manage tool goes to an account that said its family is on.
@@ -220,7 +225,21 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
     const registered = register(tool);
     if (LOCAL_SEND_TOOLS.includes(tool.name)) sendTools.push(registered);
     if (isCardTool(tool.name)) cardTools.set(tool.name, { registered, meta: tool._meta });
+    if (REPLY_TO_TOOLS.includes(tool.name)) replyTools.set(tool.name, { tool, registered });
   }
+
+  // mcp-reply-to.LIST.2 — an account's reply_to changing updates the two tools in place (tools/list_changed).
+  const syncReplyTo = () => {
+    const next = replyToVisible(bridge.manageFeatures ?? []);
+    if (next === replyOn) return;
+    replyOn = next;
+    for (const { tool, registered } of replyTools.values()) {
+      const listed = toolForListing(tool, replyOn);
+      const shape = listed.inputSchema instanceof z.ZodObject ? listed.inputSchema.shape : {};
+      (registered as any).update({ description: listed.description, paramsSchema: shape });
+    }
+  };
+  bridge.onAccountsChanged(syncReplyTo);
 
   /**
    * mcp-apps-cards.AVATAR.1-5 — get_avatars: listed only while MCP_APPS_CARDS is on and only to the card (visibility
