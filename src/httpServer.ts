@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import { createServer, IncomingMessage, ServerResponse, Server } from 'http';
 import type { ToolBridge } from './bridge';
 import { validateToken } from './auth';
@@ -12,7 +13,7 @@ function toolError(res: ServerResponse, error: unknown): void {
   respond(res, 500, { ok: false, error: (error as Error).message, code: 'TOOL_ERROR' });
 }
 
-const HTTP_PORT = 7866;
+import { HTTP_PORT } from './ports';
 
 function respond(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -93,6 +94,18 @@ export function createHttpServer(bridge: ToolBridge, authToken: string, port = H
         }, session || undefined);
 
         const data = result.data as any;
+        // mcp.HUB_FILES — a large file the hub saved: streamed from its temporary file.
+        if (typeof data?.saved_to === 'string' && data.saved_to) {
+          const stat = await fs.promises.stat(data.saved_to);
+          res.writeHead(200, {
+            'Content-Type': data.mimetype || 'application/octet-stream',
+            'Content-Length': stat.size,
+            'Content-Disposition': 'attachment',
+            'X-Kaption-Saved-To': encodeURIComponent(data.saved_to),
+          });
+          fs.createReadStream(data.saved_to).pipe(res);
+          return;
+        }
         if (!data?.base64_data) {
           return respond(res, 500, { ok: false, error: 'No media data returned', code: 'NO_DATA' });
         }

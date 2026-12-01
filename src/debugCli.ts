@@ -17,7 +17,7 @@ import WebSocket from 'ws';
 import * as readline from 'readline';
 import { loadOrCreateToken } from './auth';
 
-const WS_URL = 'ws://127.0.0.1:7865';
+import { WS_URL } from './ports';
 const REQUEST_TIMEOUT_MS = 30_000;
 
 let requestId = 0;

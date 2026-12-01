@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import { readManageFeatures, type ManageFeatures } from './manageKaption';
 import type { McpClientInfo } from './mcpClient';
 import { rpcError } from './toolErrors';
+import { MediaSaveStore, mediaSaveOffer } from './mediaSave';
 
 export interface SessionInfo {
   phone?: string;
@@ -52,7 +53,15 @@ interface PendingRequest {
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
   connectionId: string;
+  method: string;
+  startedAt: number;
+  /** mcp.HUB_FILES.7 — tells a relay client its call is still running. */
+  onProgress?: () => void;
 }
+
+/** mcp.HUB_FILES.7 — a call kept open by a large-file transfer waits this long after its last message, 15 min in all. */
+export const PROGRESS_IDLE_MS = 60_000;
+export const PROGRESS_MAX_MS = 15 * 60_000;
 
 type SendFn = (data: string) => void;
 
@@ -96,6 +105,8 @@ export class Bridge extends EventEmitter implements ToolBridge {
   private connections = new Map<string, ExtensionConnection>();
   private lastActiveId: string | null = null;
   private readonly REQUEST_TIMEOUT_MS = 30_000;
+  /** mcp.HUB_FILES — large files the extension hands over (download_media's save route). */
+  readonly mediaSave = new MediaSaveStore();
   /** mcp-local-hub-growth.CLIENT.2 — this hub's own stdio client, told to the extension when it pairs. */
   private _mcpClient: McpClientInfo | undefined;
 
@@ -202,6 +213,8 @@ export class Bridge extends EventEmitter implements ToolBridge {
    */
   clearConnection(sessionId: string): void {
     this.connections.delete(sessionId);
+    // mcp.HUB_FILES.4 — a transfer whose socket is gone: its partial file is deleted.
+    this.mediaSave.dropOwner(sessionId);
 
     if (this.lastActiveId === sessionId) {
       const remaining = [...this.connections.keys()];
@@ -234,6 +247,7 @@ export class Bridge extends EventEmitter implements ToolBridge {
     params: Record<string, unknown>,
     targetSessionId?: string,
     client?: McpClientInfo,
+    onProgress?: () => void,
   ): Promise<ToolCallResult> {
     if (targetSessionId && !this.connections.has(targetSessionId)) {
       throw new UnknownSessionError(targetSessionId, [...this.connections.keys()]);
@@ -254,7 +268,7 @@ export class Bridge extends EventEmitter implements ToolBridge {
         reject(new Error(`Request timed out after ${this.REQUEST_TIMEOUT_MS}ms: ${method}`));
       }, this.REQUEST_TIMEOUT_MS);
 
-      this.pendingRequests.set(id, { resolve, reject, timeout, connectionId: sessionId });
+      this.pendingRequests.set(id, { resolve, reject, timeout, connectionId: sessionId, method, startedAt: Date.now(), onProgress });
 
       const request = JSON.stringify({
         jsonrpc: '2.0',
@@ -263,6 +277,8 @@ export class Bridge extends EventEmitter implements ToolBridge {
         params,
         // mcp-local-hub-growth.CLIENT.1 — top level, beside params; older extensions ignore it.
         ...(client ? { client } : {}),
+        // mcp.HUB_FILES.1 — this hub saves large files to disk (older extensions ignore it).
+        ...(method === 'download_media' ? { kaption: { media_save: mediaSaveOffer() } } : {}),
       });
 
       try {
@@ -282,6 +298,37 @@ export class Bridge extends EventEmitter implements ToolBridge {
         pushname: conn.session?.pushname,
       },
     };
+  }
+
+  /**
+   * mcp.HUB_FILES.7 — the extension is still working on call `id` (a media_save message or a call_progress): its
+   * timeout restarts, up to 15 minutes from when it was sent, and a relay client is told.
+   */
+  touch(id: unknown, sessionId?: string): void {
+    if (typeof id !== 'string') return;
+    const pending = this.pendingRequests.get(id);
+    if (!pending || (sessionId && pending.connectionId !== sessionId)) return;
+    const left = pending.startedAt + PROGRESS_MAX_MS - Date.now();
+    if (left <= 0) return;
+    clearTimeout(pending.timeout);
+    pending.timeout = setTimeout(() => {
+      this.pendingRequests.delete(id);
+      pending.reject(new Error(`Request timed out while the file was being saved: ${pending.method}`));
+    }, Math.min(PROGRESS_IDLE_MS, left));
+    pending.onProgress?.();
+  }
+
+  /**
+   * mcp.HUB_FILES — one media_save message from extension session `sessionId`: the store writes it, the call it
+   * belongs to stays open, and the ack goes back on the same socket.
+   */
+  handleMediaSave(sessionId: string, params: unknown): void {
+    const p = params && typeof params === 'object' ? (params as Record<string, unknown>) : {};
+    const call = p.op === 'begin' ? p.call : this.mediaSave.callOf(p.transfer);
+    const ack = this.mediaSave.handle(sessionId, p);
+    this.touch(call, sessionId);
+    const conn = this.connections.get(sessionId);
+    if (p.op !== 'abort') conn?.sendFn(JSON.stringify({ method: 'media_save_ack', params: ack }));
   }
 
   /**
