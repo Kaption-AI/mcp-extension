@@ -7,6 +7,7 @@ import { takeUsageNotice } from './usageNotice';
 import { ALLOW_EXTRA_DEFINITION, ALLOW_EXTRA_TOOL, creditsAnswer, creditsToolVisible } from './creditsTool';
 import { TOOLS, routeToolCall, type ToolDefinition } from './tools';
 import { REPLY_TO_TOOLS, replyToVisible, toolForListing } from './replyTo';
+import { SEND_LIMITS_TOOLS, sendLimitsVisible, toolForSendLimits } from './sendLimits';
 import {
   installManageResources,
   MANAGE_TOOL_FEATURE,
@@ -93,6 +94,8 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
   // mcp-reply-to.LIST.1-2 — send_message / manage_scheduled_messages list reply_to only while an account said so.
   let replyOn = replyToVisible(bridge.manageFeatures ?? []);
   const replyTools = new Map<string, { tool: ToolDefinition; registered: RegisteredTool }>();
+  // mcp-manage-send-limits.FLAG.2 — the settings tools mention the Confirm step only while an account said so.
+  let sendLimitsOn = sendLimitsVisible(bridge.manageFeatures ?? []);
   // mcp-apps-cards.FLAG.1-4 — MCP_APPS_CARDS for the connected accounts (off until the flags worker said on).
   const cardsFlag = options.cardsFlag ?? new CardsFlag();
   let cardsOn = false;
@@ -107,7 +110,7 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
   };
 
   const register = (canonical: ToolDefinition): RegisteredTool => {
-    const tool = toolForListing(canonical, replyOn);
+    const tool = toolForSendLimits(toolForListing(canonical, replyOn), sendLimitsOn);
     const schema = tool.inputSchema;
     const shape = schema instanceof z.ZodObject ? schema.shape : {};
     // mcp-manage-kaption.LIST.2 — a manage tool goes to an account that said its family is on.
@@ -319,6 +322,21 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
   };
   syncManageTools();
   bridge.onAccountsChanged(syncManageTools);
+
+  // mcp-manage-send-limits.FLAG.2 — an account's manage_send_limits changing updates the listed settings tools in place
+  // (tools/list_changed); one registered later by syncManageTools already reads sendLimitsOn.
+  const syncSendLimits = () => {
+    const next = sendLimitsVisible(bridge.manageFeatures ?? []);
+    if (next === sendLimitsOn) return;
+    sendLimitsOn = next;
+    for (const name of SEND_LIMITS_TOOLS) {
+      const registered = manageTools.get(name);
+      if (!registered) continue;
+      const listed = toolForSendLimits(TOOLS.find(t => t.name === name)!, sendLimitsOn);
+      (registered as any).update({ description: listed.description });
+    }
+  };
+  bridge.onAccountsChanged(syncSendLimits);
 
   installManageResources(server.server, {
     visible: () => visible,
