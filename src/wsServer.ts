@@ -16,7 +16,7 @@ function hubParams(bridge: Bridge): { hub_version: string; client?: { name: stri
   return { hub_version: getCurrentVersion(), ...(client ? { client } : {}) };
 }
 
-const WS_PORT = 7865;
+import { WS_PORT } from './ports';
 const CONNECTION_TIMEOUT_MS = 10_000;
 const PAIRING_TIMEOUT_MS = 30_000;
 
@@ -139,6 +139,10 @@ export function createWebSocketServer(
       });
     });
 
+    // mcp.HUB_FILES.5 — old saved files go at start and every hour.
+    bridge.mediaSave.startSweeping();
+    wss.on('close', () => bridge.mediaSave.stop());
+
     wss.once('listening', () => {
       console.error(`[Kaption AI MCP] WebSocket server listening on ws://127.0.0.1:${port}`);
       resolve(wss);
@@ -197,7 +201,11 @@ function handleRelayConnect(
     if (parsed.id && parsed.method) {
       const targetSession = parsed.params?.target_session;
       // mcp-local-hub-growth.CLIENT.1 — the second hub's own AI app, not this hub's, goes on to the extension.
-      bridge.callTool(parsed.method, parsed.params || {}, targetSession, sanitizeClient(parsed.client))
+      // mcp.HUB_FILES.7 — a relay client's wait is extended while the extension saves a large file.
+      const progress = () => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ method: 'call_progress', params: { id: parsed.id } }));
+      };
+      bridge.callTool(parsed.method, parsed.params || {}, targetSession, sanitizeClient(parsed.client), progress)
         .then((result) => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result }));
@@ -335,6 +343,15 @@ function startPairingFlow(
 }
 
 function handleExtensionMessage(bridge: Bridge, msg: any, sessionId: string): void {
+  // mcp.HUB_FILES — a large file in chunks (download_media's save route), and the calls it keeps open.
+  if (msg?.method === 'media_save') {
+    bridge.handleMediaSave(sessionId, msg.params);
+    return;
+  }
+  if (msg?.type === 'call_progress') {
+    bridge.touch(msg.id, sessionId);
+    return;
+  }
   // mcp.LOCAL_HUB.11 — before the session, so the 'session' broadcast already carries it.
   if (msg.method === 'handshake' && msg.params?.features) {
     bridge.setFeatures(sessionId, msg.params.features);

@@ -1,6 +1,6 @@
 import { resolveLocalAttachment } from './attachment';
 import WebSocket from 'ws';
-import { Bridge, UnknownSessionError } from './bridge';
+import { Bridge, PROGRESS_IDLE_MS, PROGRESS_MAX_MS, UnknownSessionError } from './bridge';
 import type { ToolBridge, ToolCallResult, SessionInfo } from './bridge';
 import { createWebSocketServer } from './wsServer';
 import { loadOrCreateToken, SessionManager } from './auth';
@@ -12,6 +12,8 @@ interface PendingRequest {
   resolve: (result: ToolCallResult) => void;
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
+  method?: string;
+  startedAt?: number;
 }
 
 export interface ExtensionInfo {
@@ -159,6 +161,12 @@ export class RelayBridge implements ToolBridge {
           return;
         }
 
+        // mcp.HUB_FILES.7 — the main hub says a call is still running (a large file being saved): wait longer.
+        if (msg.method === 'call_progress') {
+          this.touch(msg.params?.id);
+          return;
+        }
+
         // Response to a tool call
         if (msg.id) {
           const pending = this.pendingRequests.get(msg.id);
@@ -224,7 +232,7 @@ export class RelayBridge implements ToolBridge {
         reject(new Error(`Request timed out after ${this.REQUEST_TIMEOUT_MS}ms: ${method}`));
       }, this.REQUEST_TIMEOUT_MS);
 
-      this.pendingRequests.set(id, { resolve, reject, timeout });
+      this.pendingRequests.set(id, { resolve, reject, timeout, method, startedAt: Date.now() });
 
       try {
         // mcp-local-hub-growth.CLIENT.1 — this process's AI app rides with the call; the main hub passes it on.
@@ -235,6 +243,20 @@ export class RelayBridge implements ToolBridge {
         reject(new Error(`Failed to send request: ${(err as Error).message}`));
       }
     });
+  }
+
+  /** mcp.HUB_FILES.7 — the main hub is still saving a large file for call `id`: its timeout restarts (15 min in all). */
+  touch(id: unknown): void {
+    if (typeof id !== 'string') return;
+    const pending = this.pendingRequests.get(id);
+    if (!pending) return;
+    const left = (pending.startedAt ?? Date.now()) + PROGRESS_MAX_MS - Date.now();
+    if (left <= 0) return;
+    clearTimeout(pending.timeout);
+    pending.timeout = setTimeout(() => {
+      this.pendingRequests.delete(id);
+      pending.reject(new Error(`Request timed out while the file was being saved: ${pending.method ?? 'call'}`));
+    }, Math.min(PROGRESS_IDLE_MS, left));
   }
 
   /** mcp.LOCAL_HUB.1 — relay promotes to hub when hub dies */

@@ -9,7 +9,7 @@ import { createHttpServer } from './httpServer';
 import { loadOrCreateToken, getTokenFilePath, SessionManager } from './auth';
 import { checkForUpdates } from './updateCheck';
 
-const WS_URL = 'ws://127.0.0.1:7865';
+import { WS_URL } from './ports';
 
 async function main(): Promise<void> {
   console.error('[Kaption AI MCP] Starting...');

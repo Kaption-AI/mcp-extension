@@ -37,7 +37,7 @@ import {
 } from './cards';
 import { CardsFlag } from './cardsFlag';
 
-const HTTP_API_PORT = 7866;
+import { HTTP_PORT as HTTP_API_PORT } from './ports';
 
 /** mcp.LOCAL_HUB.11 — listed only while some connected account may send from this computer (MCP_LOCAL_SEND). */
 export const LOCAL_SEND_TOOLS = ['send_message', 'create_attachment_upload'];

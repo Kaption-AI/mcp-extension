@@ -325,3 +325,36 @@ describe('Bridge', () => {
     });
   });
 });
+
+describe('mcp.HUB_FILES.7 a large-file transfer keeps its call open', () => {
+  afterEach(() => jest.useRealTimers());
+  it('touch restarts the 30 s timeout (60 s per message), never past 15 minutes, and tells a relay client', async () => {
+    jest.useFakeTimers();
+    const bridge = new Bridge();
+    const sent: string[] = [];
+    bridge.setConnection('s1', (raw) => sent.push(raw));
+    const progress = jest.fn();
+    const call = bridge.callTool('download_media', { message_id: 'm', conversation_id: 'c' }, undefined, undefined, progress);
+    const outcome = call.then(() => 'ok', (e: Error) => e.message);
+    const id = JSON.parse(sent[0]).id;
+    for (let i = 0; i < 20; i++) {
+      jest.advanceTimersByTime(29_000);
+      bridge.touch(id, 's1');
+    }
+    expect(progress).toHaveBeenCalledTimes(20);
+    // 20 × 29 s = 9.7 min, still open; the 15-minute cap ends it.
+    jest.advanceTimersByTime(16 * 60_000);
+    expect(await outcome).toMatch(/timed out while the file was being saved/);
+  });
+
+  it("another session cannot touch someone else's call", () => {
+    jest.useFakeTimers();
+    const bridge = new Bridge();
+    const sent: string[] = [];
+    bridge.setConnection('s1', (raw) => sent.push(raw));
+    const outcome = bridge.callTool('download_media', {}).then(() => 'ok', (e: Error) => e.message);
+    bridge.touch(JSON.parse(sent[0]).id, 's2');
+    jest.advanceTimersByTime(31_000);
+    return expect(outcome).resolves.toMatch(/Request timed out after 30000ms/);
+  });
+});
