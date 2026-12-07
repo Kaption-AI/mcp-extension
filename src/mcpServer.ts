@@ -8,6 +8,7 @@ import { ALLOW_EXTRA_DEFINITION, ALLOW_EXTRA_TOOL, creditsAnswer, creditsToolVis
 import { TOOLS, routeToolCall, type ToolDefinition } from './tools';
 import { REPLY_TO_TOOLS, replyToVisible, toolForListing } from './replyTo';
 import { QUERY_INCREMENTAL_TOOL, queryForListing, queryIncrementalVisible } from './queryIncremental';
+import { UNIFIED_FEATURE, toolForUnified, unifiedVisible, usesUnifiedFamily } from './unifiedFamily';
 import { SEND_LIMITS_TOOLS, sendLimitsVisible, toolForSendLimits } from './sendLimits';
 import {
   installManageResources,
@@ -97,6 +98,8 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
   const replyTools = new Map<string, { tool: ToolDefinition; registered: RegisteredTool }>();
   // mcp-query-incremental.LIST.1-2 — query lists ids (and the incremental-sync recipe) only while an account said so.
   let incrementalOn = queryIncrementalVisible(bridge.manageFeatures ?? []);
+  // unified-mcp.BRIDGE.3 — the unified family is listed only while a session said features.desktop_mcp_native.
+  let unifiedOn = unifiedVisible(bridge.manageFeatures ?? []);
   let queryTool: { tool: ToolDefinition; registered: RegisteredTool } | null = null;
   // mcp-manage-send-limits.FLAG.2 — the settings tools mention the Confirm step only while an account said so.
   let sendLimitsOn = sendLimitsVisible(bridge.manageFeatures ?? []);
@@ -114,7 +117,7 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
   };
 
   const register = (canonical: ToolDefinition): RegisteredTool => {
-    const tool = toolForSendLimits(toolForListing(queryForListing(canonical, incrementalOn), replyOn), sendLimitsOn);
+    const tool = toolForUnified(toolForSendLimits(toolForListing(queryForListing(canonical, incrementalOn), replyOn), sendLimitsOn), unifiedOn);
     const schema = tool.inputSchema;
     const shape = schema instanceof z.ZodObject ? schema.shape : {};
     // mcp-manage-kaption.LIST.2 — a manage tool goes to an account that said its family is on.
@@ -175,7 +178,9 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
 
           // mcp.TOOLS.19 — a read-only tool reaches the extension as its manage_* method and action.
           const routed = routeToolCall(tool.name, forwardParams);
-          const routedSession = targetSession ?? (feature ? bridge.sessionWithFeature?.(feature) : undefined);
+          // unified-mcp.BRIDGE.5 — a call that uses the unified family goes to the session that said it.
+          const family = feature ?? (usesUnifiedFamily(tool.name, forwardParams) ? UNIFIED_FEATURE : undefined);
+          const routedSession = targetSession ?? (family ? bridge.sessionWithFeature?.(family) : undefined);
           const called = await bridge.callTool(routed.method, routed.params, routedSession, mcpClient());
           const source = called.source;
           // mcp-usage-pricing.RELAY.1 — a usage warning from the extension becomes its own line after the result.
@@ -249,13 +254,16 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
   };
   bridge.onAccountsChanged(syncReplyTo);
 
-  // mcp-query-incremental.LIST.2 — an account's query_incremental changing updates query in place (tools/list_changed).
+  // mcp-query-incremental.LIST.2, unified-mcp.BRIDGE.3 — an account's query_incremental or desktop_mcp_native changing
+  // updates query in place (tools/list_changed).
   const syncQueryIncremental = () => {
     const next = queryIncrementalVisible(bridge.manageFeatures ?? []);
-    if (next === incrementalOn) return;
+    const nextUnified = unifiedVisible(bridge.manageFeatures ?? []);
+    if (next === incrementalOn && nextUnified === unifiedOn) return;
     incrementalOn = next;
+    unifiedOn = nextUnified;
     if (!queryTool) return;
-    const listed = queryForListing(queryTool.tool, incrementalOn);
+    const listed = toolForUnified(queryForListing(queryTool.tool, incrementalOn), unifiedOn);
     const shape = listed.inputSchema instanceof z.ZodObject ? listed.inputSchema.shape : {};
     (queryTool.registered as any).update({ description: listed.description, paramsSchema: shape });
   };

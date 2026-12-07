@@ -44,6 +44,9 @@ export interface ManageFeatures {
   /** mcp-manage-send-limits.FLAG.2 — MCP_MANAGE_SEND_LIMITS on for this account (the settings tools' descriptions
    * mention the Confirm step; no tool of its own, sendLimits.ts). */
   manage_send_limits?: boolean;
+  /** unified-mcp.BRIDGE.2-3 — a Kaption desktop session in unified mode (DESKTOP_MCP_NATIVE on): the unified family
+   * (query's network and account; unifiedFamily.ts) is listed and its calls go to that session. */
+  desktop_mcp_native?: boolean;
 }
 
 /** mcp-manage-kaption.LIST.2 — which `features` key shows each tool. */
@@ -75,7 +78,7 @@ export const MANAGE_TOOL_FEATURE: Readonly<Record<string, keyof ManageFeatures>>
 
 export const MANAGE_KAPTION_TOOLS: readonly string[] = Object.freeze(Object.keys(MANAGE_TOOL_FEATURE));
 
-const FEATURE_KEYS: Array<keyof ManageFeatures> = ['manage_kaption', 'business_agent', 'plans', 'scheduled_status', 'channels_communities', 'export_chat', 'credits_simple', 'reply_to', 'query_incremental', 'kaption_links', 'manage_send_limits'];
+const FEATURE_KEYS: Array<keyof ManageFeatures> = ['manage_kaption', 'business_agent', 'plans', 'scheduled_status', 'channels_communities', 'export_chat', 'credits_simple', 'reply_to', 'query_incremental', 'kaption_links', 'manage_send_limits', 'desktop_mcp_native'];
 
 /** Only booleans are kept; anything else (missing, "yes", 1) is unknown, which counts as no. */
 export function readManageFeatures(features: unknown): ManageFeatures {
