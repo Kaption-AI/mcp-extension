@@ -100,3 +100,55 @@ describe('mcp-query-incremental.LIST.1 query follows the accounts\' features.que
     await mcp.close();
   });
 });
+
+describe('mcp-query-incremental.LIST.4 an account that said false while its flag is on is listed by the flags worker', () => {
+  async function listedWith(bridge: Bridge, onFor: (phone: string) => Promise<boolean>) {
+    const server = createMcpServer(bridge, { queryIncrementalFlag: { onFor } });
+    const [clientT, serverT] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 't', version: '1' });
+    await server.connect(serverT);
+    await client.connect(clientT);
+    const tool = async () => (await client.listTools()).tools.find(t => t.name === 'query')!;
+    return { tool, close: () => client.close() };
+  }
+
+  it('mcp-query-incremental.LIST.4 said false + flag on for its phone: ids listed; flag off: hidden', async () => {
+    const asked: string[] = [];
+    const bridge = new Bridge();
+    const mcp = await listedWith(bridge, async (phone) => { asked.push(phone); return phone === '17374202658'; });
+    connect(bridge, 'sess_x', { local_send: true, query_incremental: false });
+    bridge.setSession('sess_x', { phone: '17374202658', pushname: 'o' });
+    await flush();
+    expect(props(await mcp.tool())).toContain('ids');
+    expect((await mcp.tool()).description).toContain('next_after');
+    expect(asked).toContain('17374202658');
+    bridge.clearConnection('sess_x');
+    await flush();
+    expect(props(await mcp.tool())).not.toContain('ids');
+    connect(bridge, 'sess_y', { local_send: true, query_incremental: false });
+    bridge.setSession('sess_y', { phone: '15555550100', pushname: 'p' });
+    await flush();
+    expect(props(await mcp.tool())).not.toContain('ids');
+    await mcp.close();
+  });
+
+  it('mcp-query-incremental.LIST.4 an account that never sent the key (a client without the code) is never asked', async () => {
+    const asked: string[] = [];
+    const bridge = new Bridge();
+    const mcp = await listedWith(bridge, async (phone) => { asked.push(phone); return true; });
+    connect(bridge, 'sess_old', { local_send: true });
+    bridge.setSession('sess_old', { phone: '17374202658', pushname: 'o' });
+    await flush();
+    expect(props(await mcp.tool())).not.toContain('ids');
+    expect(asked).toEqual([]);
+    await mcp.close();
+  });
+});
+
+it('mcp-query-incremental.LIST.4 the hub keeps boolean feature keys it does not know (relay clients newer than the hub)', () => {
+  const bridge = new Bridge();
+  connect(bridge, 'sess_f', { local_send: true, future_key: true, odd: 'x' });
+  const features = (bridge as any).connections.get('sess_f').features;
+  expect(features.future_key).toBe(true);
+  expect(features.odd).toBeUndefined();
+});

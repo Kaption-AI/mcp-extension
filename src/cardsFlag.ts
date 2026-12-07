@@ -29,9 +29,11 @@ export class CardsFlag {
     private readonly fetchImpl: Fetch = (url, init) => fetch(url, init as RequestInit),
     private readonly now: () => number = Date.now,
     private readonly baseUrl: string = FLAGS_URL,
+    /** mcp-query-incremental.LIST.4 — the same check serves MCP_QUERY_INCREMENTAL. */
+    private readonly flag: string = CARDS_FLAG,
   ) {}
 
-  /** MCP_APPS_CARDS for one phone (digits); cached answers within the TTL. */
+  /** The flag (MCP_APPS_CARDS by default) for one phone (digits); cached answers within the TTL. */
   async onFor(phone: string): Promise<boolean> {
     const digits = String(phone || '').replace(/\D/g, '');
     if (!digits) return false;
@@ -42,7 +44,7 @@ export class CardsFlag {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (!res.ok) return hit?.on ?? false;
-      const on = flagOn(await res.json(), CARDS_FLAG);
+      const on = flagOn(await res.json(), this.flag);
       this.cache.set(digits, { on, at: this.now() });
       return on;
     } catch {

@@ -7,7 +7,7 @@ import { takeUsageNotice } from './usageNotice';
 import { ALLOW_EXTRA_DEFINITION, ALLOW_EXTRA_TOOL, creditsAnswer, creditsToolVisible } from './creditsTool';
 import { TOOLS, routeToolCall, type ToolDefinition } from './tools';
 import { REPLY_TO_TOOLS, replyToVisible, toolForListing } from './replyTo';
-import { QUERY_INCREMENTAL_TOOL, queryForListing, queryIncrementalVisible } from './queryIncremental';
+import { QUERY_INCREMENTAL_FLAG, QUERY_INCREMENTAL_TOOL, queryForListing, queryIncrementalVisible } from './queryIncremental';
 import { SEND_LIMITS_TOOLS, sendLimitsVisible, toolForSendLimits } from './sendLimits';
 import {
   installManageResources,
@@ -73,6 +73,8 @@ export function apiInfo(): Record<string, unknown> {
 export interface McpServerOptions {
   /** mcp-apps-cards.FLAG.1 — where MCP_APPS_CARDS is asked (tests pass their own). */
   cardsFlag?: Pick<CardsFlag, 'anyOn'>;
+  /** mcp-query-incremental.LIST.4 — where MCP_QUERY_INCREMENTAL is asked (tests pass their own). */
+  queryIncrementalFlag?: Pick<CardsFlag, 'onFor'>;
 }
 
 export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = {}): McpServer {
@@ -250,8 +252,27 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
   bridge.onAccountsChanged(syncReplyTo);
 
   // mcp-query-incremental.LIST.2 — an account's query_incremental changing updates query in place (tools/list_changed).
+  // mcp-query-incremental.LIST.4 — an account that said query_incremental false has the code (older clients never send
+  // the key) but connected before its flags turned it on: the flags worker answers for its phone instead (5-minute cache).
+  const incrementalFlag = options.queryIncrementalFlag ?? new CardsFlag(undefined, undefined, undefined, QUERY_INCREMENTAL_FLAG);
+  let incrementalByFlag = false;
+  const checkIncrementalFlag = async () => {
+    let on = false;
+    if (options.queryIncrementalFlag || (process.env.KAPTION_QUERY_INCREMENTAL_FLAG || '').trim().toLowerCase() !== 'off') {
+      try {
+        const phones = bridge.phonesSaidFalse?.('query_incremental') ?? [];
+        on = (await Promise.all(phones.map(p => incrementalFlag.onFor(p)))).some(Boolean);
+      } catch {
+        on = false;
+      }
+    }
+    if (on === incrementalByFlag) return on;
+    incrementalByFlag = on;
+    syncQueryIncremental();
+    return on;
+  };
   const syncQueryIncremental = () => {
-    const next = queryIncrementalVisible(bridge.manageFeatures ?? []);
+    const next = queryIncrementalVisible(bridge.manageFeatures ?? []) || incrementalByFlag;
     if (next === incrementalOn) return;
     incrementalOn = next;
     if (!queryTool) return;
@@ -260,6 +281,11 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
     (queryTool.registered as any).update({ description: listed.description, paramsSchema: shape });
   };
   bridge.onAccountsChanged(syncQueryIncremental);
+  const incrementalReady = checkIncrementalFlag();
+  bridge.onAccountsChanged(() => { void checkIncrementalFlag(); });
+  const incrementalTimer = setInterval(() => { void checkIncrementalFlag(); }, 5 * 60_000);
+  incrementalTimer.unref?.();
+  (server as McpServer & { queryIncrementalReady?: Promise<boolean> }).queryIncrementalReady = incrementalReady;
 
   /**
    * mcp-apps-cards.AVATAR.1-5 — get_avatars: listed only while MCP_APPS_CARDS is on and only to the card (visibility

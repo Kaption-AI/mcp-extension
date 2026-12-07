@@ -37,6 +37,11 @@ export interface ToolBridge {
   readonly manageFeatures: ManageFeatures[];
   /** mcp-manage-kaption.LIST.2 — an account that said this family is on (the most recently active first). */
   sessionWithFeature(key: keyof ManageFeatures): string | undefined;
+  /**
+   * mcp-query-incremental.LIST.4 — the phones of the connected accounts that said `key` false (the key present, so the
+   * client has the feature's code, but its flag was not on yet when it connected).
+   */
+  phonesSaidFalse?(key: keyof ManageFeatures): string[];
   /** mcp.LOCAL_HUB.11 — called whenever the connected accounts or their features may have changed. */
   onAccountsChanged(listener: () => void): void;
   /**
@@ -158,6 +163,14 @@ export class Bridge extends EventEmitter implements ToolBridge {
     return readManageFeatures(this.connections.get(sessionId)?.features);
   }
 
+  phonesSaidFalse(key: keyof ManageFeatures): string[] {
+    const out: string[] = [];
+    for (const conn of this.connections.values()) {
+      if (conn.features?.[key] === false && conn.session?.phone) out.push(conn.session.phone);
+    }
+    return out;
+  }
+
   sessionWithFeature(key: keyof ManageFeatures): string | undefined {
     if (this.lastActiveId && this.connections.get(this.lastActiveId)?.features?.[key] === true) return this.lastActiveId;
     for (const [id, conn] of this.connections) if (conn.features?.[key] === true) return id;
@@ -176,7 +189,13 @@ export class Bridge extends EventEmitter implements ToolBridge {
     const conn = this.connections.get(sessionId);
     if (!conn || !features || typeof features !== 'object') return;
     const localSend = (features as ExtensionFeatures).local_send;
-    conn.features = { ...(typeof localSend === 'boolean' ? { local_send: localSend } : {}), ...readManageFeatures(features) };
+    // mcp-query-incremental.LIST.4 — every boolean key is kept (at most 64), so a hub older than its relay clients still
+    // passes on the features it doesn't know yet; each reader picks its own keys.
+    const kept: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(features as Record<string, unknown>).slice(0, 64)) {
+      if (typeof value === 'boolean' && key.length <= 64) kept[key] = value;
+    }
+    conn.features = { ...kept, ...(typeof localSend === 'boolean' ? { local_send: localSend } : {}), ...readManageFeatures(features) };
     this.emit('features', sessionId);
   }
 
