@@ -4,6 +4,7 @@ import { readManageFeatures, type ManageFeatures } from './manageKaption';
 import type { McpClientInfo } from './mcpClient';
 import { rpcError } from './toolErrors';
 import { MediaSaveStore, mediaSaveOffer } from './mediaSave';
+import { UNIFIED_FEATURE } from './unifiedFamily';
 
 export interface SessionInfo {
   phone?: string;
@@ -402,14 +403,19 @@ export class Bridge extends EventEmitter implements ToolBridge {
       const conn = this.connections.get(targetSessionId);
       return conn ? [targetSessionId, conn] : ['', null];
     }
-    // Prefer the most recently active connection
-    if (this.lastActiveId) {
-      const conn = this.connections.get(this.lastActiveId);
-      if (conn) return [this.lastActiveId, conn];
-    }
-    // Fall back to any connection
-    for (const [id, conn] of this.connections) {
-      return [id, conn];
+    // unified-mcp.BRIDGE.5 — a unified (desktop) session serves untargeted calls only while no extension session is
+    // connected: it never takes over a tool an extension is connected to serve. Its own family reaches it by feature.
+    const unified = (conn: ExtensionConnection) => conn.features?.[UNIFIED_FEATURE] === true;
+    for (const pass of [false, true]) {
+      // Prefer the most recently active connection
+      if (this.lastActiveId) {
+        const conn = this.connections.get(this.lastActiveId);
+        if (conn && unified(conn) === pass) return [this.lastActiveId, conn];
+      }
+      // Fall back to any connection
+      for (const [id, conn] of this.connections) {
+        if (unified(conn) === pass) return [id, conn];
+      }
     }
     return ['', null];
   }
