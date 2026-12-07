@@ -1,6 +1,6 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'http';
-import { Bridge, UnknownSessionError } from './bridge';
+import { Bridge, ConnectionToken, UnknownSessionError } from './bridge';
 import { validateToken, SessionManager } from './auth';
 import type { ManageFeatures } from './manageKaption';
 import { sanitizeClient } from './mcpClient';
@@ -342,7 +342,7 @@ function startPairingFlow(
   });
 }
 
-function handleExtensionMessage(bridge: Bridge, msg: any, sessionId: string): void {
+function handleExtensionMessage(bridge: Bridge, msg: any, sessionId: string, token: ConnectionToken): void {
   // mcp.HUB_FILES — a large file in chunks (download_media's save route), and the calls it keeps open.
   if (msg?.method === 'media_save') {
     bridge.handleMediaSave(sessionId, msg.params);
@@ -354,15 +354,15 @@ function handleExtensionMessage(bridge: Bridge, msg: any, sessionId: string): vo
   }
   // mcp.LOCAL_HUB.11 — before the session, so the 'session' broadcast already carries it.
   if (msg.method === 'handshake' && msg.params?.features) {
-    bridge.setFeatures(sessionId, msg.params.features);
+    bridge.setFeatures(sessionId, msg.params.features, token);
   }
   // Capture session info from handshake
   if (msg.method === 'handshake' && msg.params?.session) {
-    bridge.setSession(sessionId, msg.params.session);
+    bridge.setSession(sessionId, msg.params.session, token);
     console.error(`[Kaption AI MCP] Session: ${msg.params.session.pushname || 'Unknown'} (${msg.params.session.phone})`);
   }
   // Forward to bridge for response routing
-  bridge.handleResponse(JSON.stringify(msg));
+  bridge.handleResponse(JSON.stringify(msg), token);
 }
 
 function setupExtension(
@@ -376,24 +376,24 @@ function setupExtension(
   // Close any existing connection for this session
   bridge.replaceConnection(sessionId);
 
-  bridge.setConnection(sessionId, (data: string) => {
+  const token = bridge.setConnection(sessionId, (data: string) => {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(data);
     }
   });
 
   // Process the first message (handshake — extract session info)
-  handleExtensionMessage(bridge, firstMessage, sessionId);
+  handleExtensionMessage(bridge, firstMessage, sessionId, token);
 
   ws.on('message', (data) => {
     let msg: any;
     try { msg = JSON.parse(data.toString()); } catch { return; }
-    handleExtensionMessage(bridge, msg, sessionId);
+    handleExtensionMessage(bridge, msg, sessionId, token);
   });
 
   ws.on('close', () => {
     console.error(`[Kaption AI MCP] Extension disconnected (session: ${sessionId})`);
-    bridge.clearConnection(sessionId);
+    bridge.clearConnection(sessionId, token);
   });
 
   ws.on('error', (err) => {

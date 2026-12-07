@@ -53,6 +53,8 @@ interface PendingRequest {
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
   connectionId: string;
+  /** unified-mcp.BRIDGE.6 — the socket the request went out on; only its answer settles it. */
+  socket: ConnectionToken;
   method: string;
   startedAt: number;
   /** mcp.HUB_FILES.7 — tells a relay client its call is still running. */
@@ -64,6 +66,12 @@ export const PROGRESS_IDLE_MS = 60_000;
 export const PROGRESS_MAX_MS = 15 * 60_000;
 
 type SendFn = (data: string) => void;
+
+/**
+ * unified-mcp.BRIDGE.6 — one extension socket. An account that reconnects gets a new token, so the old socket's late
+ * close and answers are told apart from the new one's.
+ */
+export type ConnectionToken = symbol;
 
 /**
  * mcp.LOCAL_HUB.10 — a request that names an account the hub doesn't have. It never falls back to
@@ -84,6 +92,7 @@ export interface ExtensionFeatures extends ManageFeatures {
 
 interface ExtensionConnection {
   sendFn: SendFn;
+  token: ConnectionToken;
   session: SessionInfo | null;
   features: ExtensionFeatures | null;
 }
@@ -172,17 +181,17 @@ export class Bridge extends EventEmitter implements ToolBridge {
    * mcp.LOCAL_HUB.11, mcp-manage-kaption.LIST.1 — the handshake's `features`: only booleans of local_send,
    * manage_kaption, business_agent and plans are kept.
    */
-  setFeatures(sessionId: string, features: unknown): void {
+  setFeatures(sessionId: string, features: unknown, token?: ConnectionToken): void {
     const conn = this.connections.get(sessionId);
-    if (!conn || !features || typeof features !== 'object') return;
+    if (!conn || (token !== undefined && conn.token !== token) || !features || typeof features !== 'object') return;
     const localSend = (features as ExtensionFeatures).local_send;
     conn.features = { ...(typeof localSend === 'boolean' ? { local_send: localSend } : {}), ...readManageFeatures(features) };
     this.emit('features', sessionId);
   }
 
-  setSession(sessionId: string, info: SessionInfo): void {
+  setSession(sessionId: string, info: SessionInfo, token?: ConnectionToken): void {
     const conn = this.connections.get(sessionId);
-    if (conn) {
+    if (conn && (token === undefined || conn.token === token)) {
       conn.session = info;
       this.lastActiveId = sessionId;
       // mcp.LOCAL_HUB.10 — relay clients learn the account once its handshake names it.
@@ -193,10 +202,12 @@ export class Bridge extends EventEmitter implements ToolBridge {
   /**
    * Set the WebSocket send function for an extension session.
    */
-  setConnection(sessionId: string, sendFn: SendFn): void {
-    this.connections.set(sessionId, { sendFn, session: null, features: null });
+  setConnection(sessionId: string, sendFn: SendFn): ConnectionToken {
+    const token: ConnectionToken = Symbol(sessionId);
+    this.connections.set(sessionId, { sendFn, token, session: null, features: null });
     this.lastActiveId = sessionId;
     this.emit('connected');
+    return token;
   }
 
   /**
@@ -211,7 +222,13 @@ export class Bridge extends EventEmitter implements ToolBridge {
   /**
    * Clear the connection for a specific extension session.
    */
-  clearConnection(sessionId: string): void {
+  clearConnection(sessionId: string, token?: ConnectionToken): void {
+    // unified-mcp.BRIDGE.6 — a replaced socket closing late: settle only what went out on it, keep the new connection.
+    const current = this.connections.get(sessionId);
+    if (token !== undefined && current && current.token !== token) {
+      this.rejectPending((pending) => pending.socket === token);
+      return;
+    }
     this.connections.delete(sessionId);
     // mcp.HUB_FILES.4 — a transfer whose socket is gone: its partial file is deleted.
     this.mediaSave.dropOwner(sessionId);
@@ -222,19 +239,23 @@ export class Bridge extends EventEmitter implements ToolBridge {
     }
 
     // Reject pending requests that were sent through this connection
-    for (const [id, pending] of this.pendingRequests) {
-      if (pending.connectionId === sessionId) {
-        clearTimeout(pending.timeout);
-        pending.reject(new Error('Extension disconnected'));
-        this.pendingRequests.delete(id);
-      }
-    }
+    this.rejectPending((pending) => pending.connectionId === sessionId);
 
     if (this.connections.size === 0) {
       this.emit('disconnected');
     } else {
       // mcp.LOCAL_HUB.10 — one account left while others stay: relay clients drop it from their list.
       this.emit('session', sessionId);
+    }
+  }
+
+  private rejectPending(sentOn: (pending: PendingRequest) => boolean): void {
+    for (const [id, pending] of this.pendingRequests) {
+      if (sentOn(pending)) {
+        clearTimeout(pending.timeout);
+        pending.reject(new Error('Extension disconnected'));
+        this.pendingRequests.delete(id);
+      }
     }
   }
 
@@ -268,7 +289,7 @@ export class Bridge extends EventEmitter implements ToolBridge {
         reject(new Error(`Request timed out after ${this.REQUEST_TIMEOUT_MS}ms: ${method}`));
       }, this.REQUEST_TIMEOUT_MS);
 
-      this.pendingRequests.set(id, { resolve, reject, timeout, connectionId: sessionId, method, startedAt: Date.now(), onProgress });
+      this.pendingRequests.set(id, { resolve, reject, timeout, connectionId: sessionId, socket: conn.token, method, startedAt: Date.now(), onProgress });
 
       const request = JSON.stringify({
         jsonrpc: '2.0',
@@ -334,7 +355,7 @@ export class Bridge extends EventEmitter implements ToolBridge {
   /**
    * Handle a JSON-RPC response from the extension
    */
-  handleResponse(data: string): void {
+  handleResponse(data: string, token?: ConnectionToken): void {
     let parsed: {
       jsonrpc: string;
       id?: string;
@@ -357,6 +378,11 @@ export class Bridge extends EventEmitter implements ToolBridge {
     const pending = this.pendingRequests.get(parsed.id);
     if (!pending) {
       console.warn('[Kaption AI MCP] Received response for unknown request:', parsed.id);
+      return;
+    }
+    // unified-mcp.BRIDGE.6 — an answer counts only from the socket that got the request.
+    if (token !== undefined && pending.socket !== token) {
+      console.warn('[Kaption AI MCP] Ignored an answer from another connection:', parsed.id);
       return;
     }
 
