@@ -10,6 +10,9 @@
 import { z } from "zod";
 import type { ToolDefinition } from "./tools";
 
+/** mcp-query-incremental.LIST.4 — the flag the flags worker serves per phone. */
+export const QUERY_INCREMENTAL_FLAG = "MCP_QUERY_INCREMENTAL";
+
 /** The tool that takes ids. */
 export const QUERY_INCREMENTAL_TOOL = "query";
 

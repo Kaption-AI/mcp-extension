@@ -77,6 +77,11 @@ export class RelayBridge implements ToolBridge {
     return this._extensions.map(e => readManageFeatures(e.features));
   }
 
+  phonesSaidFalse(key: keyof ManageFeatures): string[] {
+    if (this.hubBridge) return this.hubBridge.phonesSaidFalse(key);
+    return this._extensions.filter(e => readManageFeatures(e.features)[key] === false && e.phone).map(e => e.phone as string);
+  }
+
   sessionWithFeature(key: keyof ManageFeatures): string | undefined {
     if (this.hubBridge) return this.hubBridge.sessionWithFeature(key);
     return this._extensions.find(e => readManageFeatures(e.features)[key] === true)?.sessionId;
