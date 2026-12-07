@@ -135,6 +135,19 @@ describe('unified-mcp.BRIDGE.5 routing between the extension session and the des
     await c.close();
   });
 
+  it('a desktop that connected last never takes over: untargeted calls stay with the extension until it leaves', async () => {
+    const bridge = new Bridge();
+    connect(bridge, 'ext');
+    connect(bridge, 'desk', { desktop_mcp_native: true });
+    const c = await client(bridge);
+    expect((await c.call('query', { query: 'invoice' })).served_by).toBe('ext');
+    expect((await c.call('list_groups', {})).served_by).toBe('ext');
+    expect((await c.call('query', { query: 'invoice', account: 'acct-1' })).served_by).toBe('desk');
+    bridge.clearConnection('ext');
+    expect((await c.call('list_groups', {})).served_by).toBe('desk');
+    await c.close();
+  });
+
   it('only the desktop: it answers everything it lists', async () => {
     const bridge = new Bridge();
     connect(bridge, 'desk', { desktop_mcp_native: true });
