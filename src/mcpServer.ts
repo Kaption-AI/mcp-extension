@@ -17,6 +17,7 @@ import {
   plansStructuredContent,
   resourcesChanged,
   syncGatedTools,
+  toolFeaturesForCall,
   visibleManageTools,
 } from './manageKaption';
 import { withLiveGuide } from './liveGuide';
@@ -177,7 +178,9 @@ export function createMcpServer(bridge: ToolBridge, options: McpServerOptions = 
 
           // mcp.TOOLS.19 — a read-only tool reaches the extension as its manage_* method and action.
           const routed = routeToolCall(tool.name, forwardParams);
-          const routedSession = targetSession ?? (feature ? bridge.sessionWithFeature?.(feature) : undefined);
+          const routedSession = targetSession ?? toolFeaturesForCall(tool.name, forwardParams)
+            .map(key => bridge.sessionWithFeature?.(key))
+            .find(Boolean);
           const called = await bridge.callTool(routed.method, routed.params, routedSession, mcpClient());
           const source = called.source;
           // mcp-usage-pricing.RELAY.1 — a usage warning from the extension becomes its own line after the result.

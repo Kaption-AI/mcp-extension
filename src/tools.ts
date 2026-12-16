@@ -51,6 +51,27 @@ const statusAttachmentSchema = z.union([
   }),
 ]).describe("One image or MP4 video for a photo/video status: { ref } from create_attachment_upload (preferred), or inline { name, mime, dataB64 }");
 
+// mcp-group-admin.TOOLS.5 — safe image attachment for manage_groups and manage_communities set_photo:
+// uploaded ref (preferred), inline base64, or absolute local path (resolved on this computer to a ref).
+// Never arbitrary URLs.
+const groupPhotoMime = z.enum(["image/jpeg", "image/png", "image/webp"]);
+const groupPhotoAttachmentSchema = z.union([
+  z.object({
+    ref: z.string().regex(/^[a-f0-9]{64}$/).describe("One-time attachmentRef returned by create_attachment_upload after PUT of the image bytes (image/jpeg, image/png, or image/webp)"),
+  }).strict(),
+  z.object({
+    name: attachmentName.describe("Filename without a path"),
+    mime: groupPhotoMime.describe("Image MIME type: image/jpeg, image/png, or image/webp"),
+    size: z.number().int().min(1).max(8388608).describe("Decoded byte count (maximum 8 MiB)"),
+    dataB64: z.string().min(4).max(11184812).regex(/^[A-Za-z0-9+/]*={0,2}$/).describe("Standard padded base64 bytes, without a data URL prefix"),
+  }).strict(),
+  z.object({
+    path: z.string().min(1).max(4096).describe("Absolute path to a local image file on this computer (uploaded via create_attachment_upload before forwarding)"),
+    name: attachmentName.optional().describe("Optional filename override without a path"),
+    mime: groupPhotoMime.optional().describe("Optional image MIME type override (image/jpeg, image/png, or image/webp)"),
+  }).strict(),
+]).describe("Image for set_photo: { ref } from create_attachment_upload (preferred), inline { name, mime, size, dataB64 }, or absolute local { path } (max 8 MiB; image/jpeg, image/png, or image/webp; never URLs)");
+
 export const TOOLS: ToolDefinition[] = [
   {
     name: "query",
@@ -765,7 +786,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "manage_communities",
     description: [
-      "Change the user's WhatsApp Communities: create a community, add or remove groups, and post or schedule announcements (up to 14 in one call) to the announcement group of a community the user administers, or cancel a waiting announcement. Only when channels and communities are turned on for the account. Ask first: before any change or post, show the user the exact text, the channel or community and the time(s), and wait for a clear yes. Posts go out from the user's own WhatsApp on this computer through Kaption's \"From this computer\" scheduler: WhatsApp must be open at posting time, the person must have \"Connected AI can send messages\" on (an assistant cannot turn it on), and the mode's limits (per hour, per day, pending) and a short random delay apply. Queued or scheduled is not posted: never tell the user it went out; list_scheduled_channel_posts shows what is still waiting. Announcements count as group messages: a few a day at most. Text only (max 2000 characters). Community and group ids end in @g.us.",
+      "Change and administer the user's WhatsApp Communities: create a community, add or remove groups, post or schedule announcements (up to 14 in one call) to the announcement group of a community the user administers, cancel a waiting announcement, and administer community details, admins, join requests, or deactivation (set_name, set_description, set_photo, promote, demote, list_join_requests, approve_join_requests, reject_join_requests, deactivate). Community admin actions require a Kaption Business or Business Agent plan (Free and Pro accounts receive an upgrade message) and the group-admin feature turned on for the account, and verify that the user is a community admin. Ask first: before any change or post, show the user the exact change, text, community and time(s), and wait for a clear yes. deactivate uses two-step confirmation: the first call without confirmation_token changes nothing and returns a preview plus a single-use 10-minute confirmation_token; only after the user confirms, call again with the same parameters and confirmation_token. For set_photo, pass attachment ({ ref } from create_attachment_upload, inline { name, mime, size, dataB64 }, or absolute local { path }; image/jpeg, image/png, or image/webp, never URLs) or remove: true. Announcements go out from the user's own WhatsApp on this computer through Kaption's \"From this computer\" scheduler: WhatsApp must be open at posting time, the person must have \"Connected AI can send messages\" on (an assistant cannot turn it on), and the mode's limits (per hour, per day, pending) and a short random delay apply. Queued or scheduled is not posted: never tell the user it went out; list_scheduled_channel_posts shows what is still waiting. Announcements count as group messages: a few a day at most. Text only (max 2000 characters). Community and group ids end in @g.us.",
       "",
       "Reading communities is list_communities and get_community; a summary of recent activity is get_community_digest; waiting announcements are list_scheduled_channel_posts.",
       "",
@@ -776,19 +797,46 @@ export const TOOLS: ToolDefinition[] = [
       "  announce: { action: \"announce\", id: \"120363000000000002@g.us\", text: \"Meeting moved to 19:00\" }",
       "  schedule_announcement: { action: \"schedule_announcement\", id: \"120363000000000002@g.us\", text: \"Reminder: meeting today\", datetime: \"2026-11-16T18:00:00-03:00\" }",
       "  cancel: { action: \"cancel\", id: \"<scheduled announcement id>\" }",
+      "  set_name: { action: \"set_name\", id: \"120363000000000002@g.us\", name: \"New community name\" }",
+      "  set_description: { action: \"set_description\", id: \"120363000000000002@g.us\", description: \"Community rules\" }",
+      "  set_photo: { action: \"set_photo\", id: \"120363000000000002@g.us\", attachment: { ref: \"<attachmentRef>\" } } (or remove: true)",
+      "  promote / demote: { action: \"promote\", id: \"120363000000000002@g.us\", members: [\"15555550101@c.us\"] }",
+      "  list_join_requests: { action: \"list_join_requests\", id: \"120363000000000002@g.us\" }",
+      "  approve_join_requests / reject_join_requests: { action: \"approve_join_requests\", id: \"120363000000000002@g.us\", members: [\"15555550101@c.us\"] }",
+      "  deactivate: { action: \"deactivate\", id: \"120363000000000002@g.us\" } (two-step: preview then confirmation_token)",
     ].join("\n"),
     inputSchema: z.object({
-      action: z.enum(["create", "add_groups", "remove_groups", "announce", "schedule_announcement", "cancel"]).describe("create, add_groups, remove_groups, announce, schedule_announcement or cancel"),
+      action: z.enum([
+        "create",
+        "add_groups",
+        "remove_groups",
+        "announce",
+        "schedule_announcement",
+        "cancel",
+        "set_name",
+        "set_description",
+        "set_photo",
+        "promote",
+        "demote",
+        "list_join_requests",
+        "approve_join_requests",
+        "reject_join_requests",
+        "deactivate",
+      ]).describe("create, add_groups, remove_groups, announce, schedule_announcement, cancel, set_name, set_description, set_photo, promote, demote, list_join_requests, approve_join_requests, reject_join_requests or deactivate"),
       id: z.string().optional().describe("Community id (…@g.us), or the scheduled announcement id (cancel)"),
-      name: z.string().optional().describe("Community name, 1-100 characters (create)"),
-      description: z.string().optional().describe("Community description, up to 2048 characters (create)"),
+      name: z.string().min(1).max(100).optional().describe("Community name, 1-100 characters (create, set_name)"),
+      description: z.string().max(2048).optional().describe("Community description, 0-2048 characters; empty string clears it (create, set_description)"),
       group_ids: z.array(z.string().describe("Group id (…@g.us)")).max(20).optional().describe("Up to 20 groups the user administers (create, add_groups, remove_groups)"),
+      members: z.array(z.string().describe("Participant id (…@c.us) or phone number")).max(50).optional().describe("Participants, up to 50 (promote, demote, approve_join_requests, reject_join_requests)"),
+      attachment: groupPhotoAttachmentSchema.optional(),
+      remove: z.boolean().optional().describe("set_photo: true to remove the current community photo"),
       text: z.string().optional().describe("The announcement (max 2000 characters) (announce, schedule_announcement)"),
       datetime: z.string().optional().describe("ISO 8601 date-time in the future (schedule_announcement)"),
       posts: z.array(z.object({
         text: z.string().describe("The post (max 2000 characters)"),
         datetime: z.string().describe("ISO 8601 date-time in the future"),
       })).max(14).optional().describe("Up to 14 posts to schedule in one call, each { text, datetime } (instead of text + datetime)"),
+      confirmation_token: z.string().optional().describe("Step 2 confirmation token from the preview (required to execute deactivate)"),
       target_session: z.string().optional().describe("Session ID for multi-account routing"),
     }),
   },
@@ -956,6 +1004,65 @@ export const TOOLS: ToolDefinition[] = [
       target_session: z.string().optional().describe("Session ID for multi-account routing"),
     }),
   },
+  // mcp-group-admin.TOOLS.1-5, CONFIRM.1 (kaptionai features/mcp/mcp-group-admin.feature.yaml) — WhatsApp Group
+  // administration. Business / Business Agent plan only; listed only while a connected extension said
+  // features.group_admin (manageKaption.ts). Reads stay on list_groups and get_group.
+  {
+    name: "manage_groups",
+    description: [
+      "Administer WhatsApp groups where the user is an admin. Requires a Kaption Business or Business Agent plan (Free and Pro accounts receive an upgrade message) and the group-admin feature turned on for the account. Every action except create requires the user to be an admin of the target group. Ask first: before any change, show the user the group and exact change and wait for a clear yes.",
+      "Destructive actions (remove_members, leave, reset_invite_link) use two-step confirmation: the first call without confirmation_token changes nothing and returns a preview plus a single-use 10-minute confirmation_token; only after the user confirms, call again with the same parameters and confirmation_token.",
+      "Adding members (create and add_members) accepts at most 5 people per call and only adds saved contacts or people with prior chat history; ineligible people are never added and the group's invite link is returned instead. Rate limits and risk levels are controlled by the user in Kaption (an assistant cannot raise limits or bypass a rate-limit pause). For set_photo, pass attachment ({ ref } from create_attachment_upload, inline { name, mime, size, dataB64 }, or absolute local { path }; image/jpeg, image/png, or image/webp, never URLs) or remove: true.",
+      "",
+      "Reading groups and members is list_groups and get_group.",
+      "",
+      "Actions:",
+      "  create: { action: \"create\", name: \"Project team\", members: [\"15555550101@c.us\"] }",
+      "  add_members: { action: \"add_members\", id: \"120363000000000001@g.us\", members: [\"15555550101@c.us\"] }",
+      "  remove_members: { action: \"remove_members\", id: \"120363000000000001@g.us\", members: [\"15555550101@c.us\"] } (two-step: preview then confirmation_token)",
+      "  promote / demote: { action: \"promote\", id: \"120363000000000001@g.us\", members: [\"15555550101@c.us\"] }",
+      "  list_join_requests: { action: \"list_join_requests\", id: \"120363000000000001@g.us\" }",
+      "  approve_join_requests / reject_join_requests: { action: \"approve_join_requests\", id: \"120363000000000001@g.us\", members: [\"15555550101@c.us\"] }",
+      "  set_name: { action: \"set_name\", id: \"120363000000000001@g.us\", name: \"New name\" }",
+      "  set_description: { action: \"set_description\", id: \"120363000000000001@g.us\", description: \"Group rules\" }",
+      "  set_photo: { action: \"set_photo\", id: \"120363000000000001@g.us\", attachment: { ref: \"<attachmentRef>\" } } (or remove: true)",
+      "  set_settings: { action: \"set_settings\", id: \"120363000000000001@g.us\", send: \"admins\", edit_info: \"admins\", approval_mode: true, disappearing: \"7d\" }",
+      "  get_invite_link: { action: \"get_invite_link\", id: \"120363000000000001@g.us\" }",
+      "  reset_invite_link: { action: \"reset_invite_link\", id: \"120363000000000001@g.us\" } (two-step: preview then confirmation_token)",
+      "  leave: { action: \"leave\", id: \"120363000000000001@g.us\" } (two-step: preview then confirmation_token)",
+    ].join("\n"),
+    inputSchema: z.object({
+      action: z.enum([
+        "create",
+        "add_members",
+        "remove_members",
+        "promote",
+        "demote",
+        "list_join_requests",
+        "approve_join_requests",
+        "reject_join_requests",
+        "set_name",
+        "set_description",
+        "set_photo",
+        "set_settings",
+        "get_invite_link",
+        "reset_invite_link",
+        "leave",
+      ]).describe("Group admin action to perform"),
+      id: z.string().optional().describe("Group id (…@g.us). Required for every action except create"),
+      name: z.string().min(1).max(100).optional().describe("Group name, 1-100 characters (create, set_name)"),
+      description: z.string().max(2048).optional().describe("Group description, 0-2048 characters; empty string clears it (set_description)"),
+      members: z.array(z.string().describe("Participant id (…@c.us) or phone number")).max(50).optional().describe("Participants (up to 5 for create and add_members; up to 50 for remove_members, promote, demote, approve_join_requests, reject_join_requests)"),
+      attachment: groupPhotoAttachmentSchema.optional(),
+      remove: z.boolean().optional().describe("set_photo: true to remove the current group photo"),
+      send: z.enum(["all", "admins"]).optional().describe("set_settings: who can send messages (all or admins)"),
+      edit_info: z.enum(["all", "admins"]).optional().describe("set_settings: who can edit group info (all or admins)"),
+      approval_mode: z.boolean().optional().describe("set_settings: whether new members require admin approval to join"),
+      disappearing: z.enum(["off", "24h", "7d", "90d"]).optional().describe("set_settings: disappearing messages duration (off, 24h, 7d, or 90d)"),
+      confirmation_token: z.string().optional().describe("Step 2 confirmation token from the preview (required to execute remove_members, leave, or reset_invite_link)"),
+      target_session: z.string().optional().describe("Session ID for multi-account routing"),
+    }),
+  },
 ];
 
 /**
@@ -1043,6 +1150,7 @@ const TOOL_TITLES: Record<string, string> = {
   create_tracked_links: "Create tracked links",
   list_tracked_links: "List tracked links",
   get_link_clicks: "Get link clicks",
+  manage_groups: "Manage WhatsApp groups",
 };
 
 // Safety annotations use OpenAI's review definitions:
@@ -1106,6 +1214,8 @@ const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   create_tracked_links: { title: "Create tracked links", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   list_tracked_links: { title: "List tracked links", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   get_link_clicks: { title: "Get link clicks", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // mcp-group-admin.TOOLS.1, CONFIRM.1 — group admin writes (with destructive two-step actions) against WhatsApp.
+  manage_groups: { title: "Manage WhatsApp groups", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
 };
 
 // Every tool carries its title in annotations.title too (Claude's Connectors Directory reads it there).
@@ -1176,7 +1286,14 @@ function zodToJsonSchema(schema: z.ZodType): Record<string, unknown> {
   }
 
   if (schema instanceof z.ZodString) {
-    return { type: 'string', description: schema.description };
+    const result: Record<string, unknown> = { type: 'string' };
+    for (const check of schema._def.checks) {
+      if (check.kind === 'min') result.minLength = check.value;
+      else if (check.kind === 'max') result.maxLength = check.value;
+      else if (check.kind === 'regex') result.pattern = check.regex.source;
+    }
+    if (schema.description !== undefined) result.description = schema.description;
+    return result;
   }
 
   if (schema instanceof z.ZodNumber) {

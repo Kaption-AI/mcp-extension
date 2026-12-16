@@ -109,7 +109,7 @@
   {
     "name": "manage_communities",
     "title": "Manage WhatsApp communities",
-    "description": "Change the user's WhatsApp Communities: create a community, add or remove groups, and post or schedule announcements (up to 14 in one call) to the announcement group of a community the user administers, or cancel a waiting announcement. Only when channels and communities are turned on for the account. Ask first: before any change or post, show the user the exact text, the channel or community and the time(s), and wait for a clear yes. Posts go out from the user's own WhatsApp on this computer through Kaption's \"From this computer\" scheduler: WhatsApp must be open at posting time, the person must have \"Connected AI can send messages\" on (an assistant cannot turn it on), and the mode's limits (per hour, per day, pending) and a short random delay apply. Queued or scheduled is not posted: never tell the user it went out; list_scheduled_channel_posts shows what is still waiting. Announcements count as group messages: a few a day at most. Text only (max 2000 characters). Community and group ids end in @g.us.\n\nReading communities is list_communities and get_community; a summary of recent activity is get_community_digest; waiting announcements are list_scheduled_channel_posts.\n\nActions:\n  create: { action: \"create\", name: \"Neighbours\", description: \"Street news\", group_ids: [\"120363000000000003@g.us\"] }\n  add_groups: { action: \"add_groups\", id: \"120363000000000002@g.us\", group_ids: [\"120363000000000004@g.us\"] }\n  remove_groups: { action: \"remove_groups\", id: \"120363000000000002@g.us\", group_ids: [\"120363000000000004@g.us\"] }\n  announce: { action: \"announce\", id: \"120363000000000002@g.us\", text: \"Meeting moved to 19:00\" }\n  schedule_announcement: { action: \"schedule_announcement\", id: \"120363000000000002@g.us\", text: \"Reminder: meeting today\", datetime: \"2026-11-16T18:00:00-03:00\" }\n  cancel: { action: \"cancel\", id: \"<scheduled announcement id>\" }",
+    "description": "Change and administer the user's WhatsApp Communities: create a community, add or remove groups, post or schedule announcements (up to 14 in one call) to the announcement group of a community the user administers, cancel a waiting announcement, and administer community details, admins, join requests, or deactivation (set_name, set_description, set_photo, promote, demote, list_join_requests, approve_join_requests, reject_join_requests, deactivate). Community admin actions require a Kaption Business or Business Agent plan (Free and Pro accounts receive an upgrade message) and the group-admin feature turned on for the account, and verify that the user is a community admin. Ask first: before any change or post, show the user the exact change, text, community and time(s), and wait for a clear yes. deactivate uses two-step confirmation: the first call without confirmation_token changes nothing and returns a preview plus a single-use 10-minute confirmation_token; only after the user confirms, call again with the same parameters and confirmation_token. For set_photo, pass attachment ({ ref } from create_attachment_upload, inline { name, mime, size, dataB64 }, or absolute local { path }; image/jpeg, image/png, or image/webp, never URLs) or remove: true. Announcements go out from the user's own WhatsApp on this computer through Kaption's \"From this computer\" scheduler: WhatsApp must be open at posting time, the person must have \"Connected AI can send messages\" on (an assistant cannot turn it on), and the mode's limits (per hour, per day, pending) and a short random delay apply. Queued or scheduled is not posted: never tell the user it went out; list_scheduled_channel_posts shows what is still waiting. Announcements count as group messages: a few a day at most. Text only (max 2000 characters). Community and group ids end in @g.us.\n\nReading communities is list_communities and get_community; a summary of recent activity is get_community_digest; waiting announcements are list_scheduled_channel_posts.\n\nActions:\n  create: { action: \"create\", name: \"Neighbours\", description: \"Street news\", group_ids: [\"120363000000000003@g.us\"] }\n  add_groups: { action: \"add_groups\", id: \"120363000000000002@g.us\", group_ids: [\"120363000000000004@g.us\"] }\n  remove_groups: { action: \"remove_groups\", id: \"120363000000000002@g.us\", group_ids: [\"120363000000000004@g.us\"] }\n  announce: { action: \"announce\", id: \"120363000000000002@g.us\", text: \"Meeting moved to 19:00\" }\n  schedule_announcement: { action: \"schedule_announcement\", id: \"120363000000000002@g.us\", text: \"Reminder: meeting today\", datetime: \"2026-11-16T18:00:00-03:00\" }\n  cancel: { action: \"cancel\", id: \"<scheduled announcement id>\" }\n  set_name: { action: \"set_name\", id: \"120363000000000002@g.us\", name: \"New community name\" }\n  set_description: { action: \"set_description\", id: \"120363000000000002@g.us\", description: \"Community rules\" }\n  set_photo: { action: \"set_photo\", id: \"120363000000000002@g.us\", attachment: { ref: \"<attachmentRef>\" } } (or remove: true)\n  promote / demote: { action: \"promote\", id: \"120363000000000002@g.us\", members: [\"15555550101@c.us\"] }\n  list_join_requests: { action: \"list_join_requests\", id: \"120363000000000002@g.us\" }\n  approve_join_requests / reject_join_requests: { action: \"approve_join_requests\", id: \"120363000000000002@g.us\", members: [\"15555550101@c.us\"] }\n  deactivate: { action: \"deactivate\", id: \"120363000000000002@g.us\" } (two-step: preview then confirmation_token)",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -121,9 +121,18 @@
             "remove_groups",
             "announce",
             "schedule_announcement",
-            "cancel"
+            "cancel",
+            "set_name",
+            "set_description",
+            "set_photo",
+            "promote",
+            "demote",
+            "list_join_requests",
+            "approve_join_requests",
+            "reject_join_requests",
+            "deactivate"
           ],
-          "description": "create, add_groups, remove_groups, announce, schedule_announcement or cancel"
+          "description": "create, add_groups, remove_groups, announce, schedule_announcement, cancel, set_name, set_description, set_photo, promote, demote, list_join_requests, approve_join_requests, reject_join_requests or deactivate"
         },
         "id": {
           "type": "string",
@@ -131,20 +140,124 @@
         },
         "name": {
           "type": "string",
-          "description": "Community name, 1-100 characters (create)"
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Community name, 1-100 characters (create, set_name)"
         },
         "description": {
           "type": "string",
-          "description": "Community description, up to 2048 characters (create)"
+          "maxLength": 2048,
+          "description": "Community description, 0-2048 characters; empty string clears it (create, set_description)"
         },
         "group_ids": {
           "type": "array",
-          "maxItems": 20,
           "items": {
             "type": "string",
             "description": "Group id (…@g.us)"
           },
+          "maxItems": 20,
           "description": "Up to 20 groups the user administers (create, add_groups, remove_groups)"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "Participant id (…@c.us) or phone number"
+          },
+          "maxItems": 50,
+          "description": "Participants, up to 50 (promote, demote, approve_join_requests, reject_join_requests)"
+        },
+        "attachment": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "One-time attachmentRef returned by create_attachment_upload after PUT of the image bytes (image/jpeg, image/png, or image/webp)"
+                }
+              },
+              "required": [
+                "ref"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[^\\\\/\\x00-\\x1f\\x7f]+$",
+                  "description": "Filename without a path"
+                },
+                "mime": {
+                  "type": "string",
+                  "enum": [
+                    "image/jpeg",
+                    "image/png",
+                    "image/webp"
+                  ],
+                  "description": "Image MIME type: image/jpeg, image/png, or image/webp"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8388608,
+                  "description": "Decoded byte count (maximum 8 MiB)"
+                },
+                "dataB64": {
+                  "type": "string",
+                  "minLength": 4,
+                  "maxLength": 11184812,
+                  "pattern": "^[A-Za-z0-9+/]*={0,2}$",
+                  "description": "Standard padded base64 bytes, without a data URL prefix"
+                }
+              },
+              "required": [
+                "name",
+                "mime",
+                "size",
+                "dataB64"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "Absolute path to a local image file on this computer (uploaded via create_attachment_upload before forwarding)"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[^\\\\/\\x00-\\x1f\\x7f]+$",
+                  "description": "Optional filename override without a path"
+                },
+                "mime": {
+                  "type": "string",
+                  "enum": [
+                    "image/jpeg",
+                    "image/png",
+                    "image/webp"
+                  ],
+                  "description": "Optional image MIME type override (image/jpeg, image/png, or image/webp)"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          ],
+          "description": "Image for set_photo: { ref } from create_attachment_upload (preferred), inline { name, mime, size, dataB64 }, or absolute local { path } (max 8 MiB; image/jpeg, image/png, or image/webp; never URLs)"
+        },
+        "remove": {
+          "type": "boolean",
+          "description": "set_photo: true to remove the current community photo"
         },
         "text": {
           "type": "string",
@@ -156,8 +269,6 @@
         },
         "posts": {
           "type": "array",
-          "maxItems": 14,
-          "description": "Up to 14 posts to schedule in one call, each { text, datetime } (instead of text + datetime)",
           "items": {
             "type": "object",
             "properties": {
@@ -174,7 +285,13 @@
               "text",
               "datetime"
             ]
-          }
+          },
+          "maxItems": 14,
+          "description": "Up to 14 posts to schedule in one call, each { text, datetime } (instead of text + datetime)"
+        },
+        "confirmation_token": {
+          "type": "string",
+          "description": "Step 2 confirmation token from the preview (required to execute deactivate)"
         },
         "target_session": {
           "type": "string",

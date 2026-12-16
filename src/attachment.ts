@@ -3,6 +3,14 @@ import { open } from 'node:fs/promises';
 import { basename, extname, isAbsolute } from 'node:path';
 
 const MAX = 8 * 1024 * 1024;
+const PHOTO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const PHOTO_METHODS = new Set(['manage_groups', 'manage_communities']);
+export const LOCAL_ATTACHMENT_METHODS: readonly string[] = Object.freeze([
+  'send_message',
+  'manage_scheduled_messages',
+  'manage_groups',
+  'manage_communities',
+]);
 const TYPES: Record<string, string> = {
   '.pdf':'application/pdf', '.txt':'text/plain', '.csv':'text/csv',
   '.doc':'application/msword', '.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -14,14 +22,15 @@ const TYPES: Record<string, string> = {
 };
 function fail(message: string): never { throw new Error(`attachment: ${message}`); }
 
-/** mcp-local-send.REFERENCES.2 — only the local process reads paths, never the relay/extension. */
+/** mcp-local-send.REFERENCES.2, mcp-group-admin.TOOLS.5 — only the local process reads paths, never the relay/extension. */
 export async function resolveLocalAttachment(method: string, params: Record<string, unknown>, createSlot: (metadata: Record<string, unknown>) => Promise<unknown>, fetcher: typeof fetch = fetch): Promise<Record<string, unknown>> {
-  if (!['send_message', 'manage_scheduled_messages'].includes(method) || params.attachment == null) return params;
+  if (!LOCAL_ATTACHMENT_METHODS.includes(method) || params.attachment == null) return params;
   const a = params.attachment as Record<string, unknown>;
   if (typeof a !== 'object' || Array.isArray(a)) fail('must be an object');
   if (['dataB64', 'ref', 'path'].filter(k => Object.prototype.hasOwnProperty.call(a, k)).length !== 1) fail('provide exactly one of dataB64, ref, or path');
   if (!Object.prototype.hasOwnProperty.call(a, 'path')) return params;
   if (method === 'manage_scheduled_messages' && (params.mode !== 'local' || !['create','update'].includes(String(params.action)))) fail('paths require local create/update');
+  if (PHOTO_METHODS.has(method) && params.action !== 'set_photo') fail('paths require set_photo');
   if (Object.keys(a).some(k => !['path','name','mime'].includes(k))) fail('unsupported path attachment field');
   if (typeof a.path !== 'string' || !isAbsolute(a.path) || a.path.includes('\0')) fail('path must be absolute');
   const name = a.name ?? basename(a.path);
@@ -43,6 +52,7 @@ export async function resolveLocalAttachment(method: string, params: Record<stri
     if (!size || size > MAX) fail('file must contain 1 to 8388608 bytes');
     const mime = a.mime ?? TYPES[extname(a.path).toLowerCase()];
     if (typeof mime !== 'string' || !mime || mime.length > 200) fail('unknown MIME type; provide mime');
+    if (PHOTO_METHODS.has(method) && !PHOTO_MIMES.has(mime)) fail('photo must be image/jpeg, image/png, or image/webp');
     const slot = await createSlot({name, mime, size}) as {uploadUrl?:unknown; attachmentRef?:unknown};
     if (!slot || typeof slot.uploadUrl !== 'string' || typeof slot.attachmentRef !== 'string' || !/^[a-f0-9]{64}$/.test(slot.attachmentRef)) fail('invalid upload slot response');
     const url = new URL(slot.uploadUrl);

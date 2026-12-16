@@ -1,0 +1,201 @@
+[
+  {
+    "name": "manage_groups",
+    "title": "Manage WhatsApp groups",
+    "description": "Administer WhatsApp groups where the user is an admin. Requires a Kaption Business or Business Agent plan (Free and Pro accounts receive an upgrade message) and the group-admin feature turned on for the account. Every action except create requires the user to be an admin of the target group. Ask first: before any change, show the user the group and exact change and wait for a clear yes.\nDestructive actions (remove_members, leave, reset_invite_link) use two-step confirmation: the first call without confirmation_token changes nothing and returns a preview plus a single-use 10-minute confirmation_token; only after the user confirms, call again with the same parameters and confirmation_token.\nAdding members (create and add_members) accepts at most 5 people per call and only adds saved contacts or people with prior chat history; ineligible people are never added and the group's invite link is returned instead. Rate limits and risk levels are controlled by the user in Kaption (an assistant cannot raise limits or bypass a rate-limit pause). For set_photo, pass attachment ({ ref } from create_attachment_upload, inline { name, mime, size, dataB64 }, or absolute local { path }; image/jpeg, image/png, or image/webp, never URLs) or remove: true.\n\nReading groups and members is list_groups and get_group.\n\nActions:\n  create: { action: \"create\", name: \"Project team\", members: [\"15555550101@c.us\"] }\n  add_members: { action: \"add_members\", id: \"120363000000000001@g.us\", members: [\"15555550101@c.us\"] }\n  remove_members: { action: \"remove_members\", id: \"120363000000000001@g.us\", members: [\"15555550101@c.us\"] } (two-step: preview then confirmation_token)\n  promote / demote: { action: \"promote\", id: \"120363000000000001@g.us\", members: [\"15555550101@c.us\"] }\n  list_join_requests: { action: \"list_join_requests\", id: \"120363000000000001@g.us\" }\n  approve_join_requests / reject_join_requests: { action: \"approve_join_requests\", id: \"120363000000000001@g.us\", members: [\"15555550101@c.us\"] }\n  set_name: { action: \"set_name\", id: \"120363000000000001@g.us\", name: \"New name\" }\n  set_description: { action: \"set_description\", id: \"120363000000000001@g.us\", description: \"Group rules\" }\n  set_photo: { action: \"set_photo\", id: \"120363000000000001@g.us\", attachment: { ref: \"<attachmentRef>\" } } (or remove: true)\n  set_settings: { action: \"set_settings\", id: \"120363000000000001@g.us\", send: \"admins\", edit_info: \"admins\", approval_mode: true, disappearing: \"7d\" }\n  get_invite_link: { action: \"get_invite_link\", id: \"120363000000000001@g.us\" }\n  reset_invite_link: { action: \"reset_invite_link\", id: \"120363000000000001@g.us\" } (two-step: preview then confirmation_token)\n  leave: { action: \"leave\", id: \"120363000000000001@g.us\" } (two-step: preview then confirmation_token)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "add_members",
+            "remove_members",
+            "promote",
+            "demote",
+            "list_join_requests",
+            "approve_join_requests",
+            "reject_join_requests",
+            "set_name",
+            "set_description",
+            "set_photo",
+            "set_settings",
+            "get_invite_link",
+            "reset_invite_link",
+            "leave"
+          ],
+          "description": "Group admin action to perform"
+        },
+        "id": {
+          "type": "string",
+          "description": "Group id (…@g.us). Required for every action except create"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Group name, 1-100 characters (create, set_name)"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Group description, 0-2048 characters; empty string clears it (set_description)"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "Participant id (…@c.us) or phone number"
+          },
+          "maxItems": 50,
+          "description": "Participants (up to 5 for create and add_members; up to 50 for remove_members, promote, demote, approve_join_requests, reject_join_requests)"
+        },
+        "attachment": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "One-time attachmentRef returned by create_attachment_upload after PUT of the image bytes (image/jpeg, image/png, or image/webp)"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "ref"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[^\\\\/\\x00-\\x1f\\x7f]+$",
+                  "description": "Filename without a path"
+                },
+                "mime": {
+                  "type": "string",
+                  "enum": [
+                    "image/jpeg",
+                    "image/png",
+                    "image/webp"
+                  ],
+                  "description": "Image MIME type: image/jpeg, image/png, or image/webp"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8388608,
+                  "description": "Decoded byte count (maximum 8 MiB)"
+                },
+                "dataB64": {
+                  "type": "string",
+                  "minLength": 4,
+                  "maxLength": 11184812,
+                  "pattern": "^[A-Za-z0-9+/]*={0,2}$",
+                  "description": "Standard padded base64 bytes, without a data URL prefix"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "mime",
+                "size",
+                "dataB64"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "Absolute path to a local image file on this computer (uploaded via create_attachment_upload before forwarding)"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[^\\\\/\\x00-\\x1f\\x7f]+$",
+                  "description": "Optional filename override without a path"
+                },
+                "mime": {
+                  "type": "string",
+                  "enum": [
+                    "image/jpeg",
+                    "image/png",
+                    "image/webp"
+                  ],
+                  "description": "Optional image MIME type override (image/jpeg, image/png, or image/webp)"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "path"
+              ]
+            }
+          ],
+          "description": "Image for set_photo: { ref } from create_attachment_upload (preferred), inline { name, mime, size, dataB64 }, or absolute local { path } (max 8 MiB; image/jpeg, image/png, or image/webp; never URLs)"
+        },
+        "remove": {
+          "type": "boolean",
+          "description": "set_photo: true to remove the current group photo"
+        },
+        "send": {
+          "type": "string",
+          "enum": [
+            "all",
+            "admins"
+          ],
+          "description": "set_settings: who can send messages (all or admins)"
+        },
+        "edit_info": {
+          "type": "string",
+          "enum": [
+            "all",
+            "admins"
+          ],
+          "description": "set_settings: who can edit group info (all or admins)"
+        },
+        "approval_mode": {
+          "type": "boolean",
+          "description": "set_settings: whether new members require admin approval to join"
+        },
+        "disappearing": {
+          "type": "string",
+          "enum": [
+            "off",
+            "24h",
+            "7d",
+            "90d"
+          ],
+          "description": "set_settings: disappearing messages duration (off, 24h, 7d, or 90d)"
+        },
+        "confirmation_token": {
+          "type": "string",
+          "description": "Step 2 confirmation token from the preview (required to execute remove_members, leave, or reset_invite_link)"
+        },
+        "target_session": {
+          "type": "string",
+          "description": "Session ID for multi-account routing"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "action"
+      ]
+    },
+    "annotations": {
+      "title": "Manage WhatsApp groups",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]
