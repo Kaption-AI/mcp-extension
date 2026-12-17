@@ -21,6 +21,7 @@ import canonical from './fixtures/mcp-manage-tools.json';
 import channelsCanonical from './fixtures/mcp-channels-communities-tools.json';
 import exportChatCanonical from './fixtures/mcp-export-chat-tools.json';
 import linksCanonical from './fixtures/mcp-links-tools.json';
+import groupAdminCanonical from './fixtures/mcp-group-admin-tools.json';
 
 jest.mock('../updateCheck', () => ({ getUpdateInfo: () => null, getCurrentVersion: () => '0.0.0-test', checkForUpdates: () => {} }));
 
@@ -85,9 +86,10 @@ async function connectClient(bridge: Bridge | RelayBridge) {
 describe('mcp-manage-kaption.LIST.2 definitions', () => {
   it('are the canonical ones, verbatim, after every other tool', async () => {
     // The status tools (scheduled-status.MCP), then the channels and communities tools, then export_chat
-    // (chat-export.MCP), then the Kaption Links tools (kaption-links.MCP), follow the manage block.
+    // (chat-export.MCP), then the Kaption Links tools (kaption-links.MCP), then manage_groups (mcp-group-admin.TOOLS),
+    // follow the manage block.
     const names = TOOLS.map(t => t.name);
-    const tail = channelsCanonical.length + exportChatCanonical.length + linksCanonical.length + 2;
+    const tail = channelsCanonical.length + exportChatCanonical.length + linksCanonical.length + groupAdminCanonical.length + 2;
     expect(names.slice(-tail, -tail + 2)).toEqual(['manage_status', 'list_status_posts']);
     expect(names.slice(-canonical.length - tail, -tail)).toEqual(canonical.map(t => t.name));
     const bridge = new Bridge();
@@ -570,7 +572,7 @@ describe('whatsapp-channels-communities.HUB the channels and communities tools o
 
 describe('chat-export.MCP export_chat on the hub', () => {
   it('chat-export.MCP.2, MCP.4 — is the pinned kaptionai definition, verbatim (read-only), before the Links tools', async () => {
-    expect(TOOLS[TOOLS.length - 1 - linksCanonical.length].name).toBe('export_chat');
+    expect(TOOLS[TOOLS.length - 1 - linksCanonical.length - groupAdminCanonical.length].name).toBe('export_chat');
     const want = (exportChatCanonical as any[])[0];
     const got = getToolsForMCP().find(t => t.name === 'export_chat')!;
     expect({ ...got, inputSchema: withoutClosedObjects(got.inputSchema) }).toEqual(want);
@@ -622,8 +624,8 @@ describe('chat-export.MCP export_chat on the hub', () => {
 const LINK_TOOLS = ['create_tracked_links', 'list_tracked_links', 'get_link_clicks'];
 
 describe('kaption-links.MCP the Kaption Links tools on the hub', () => {
-  it('kaption-links.MCP.10 — are the pinned kaptionai definitions, verbatim (name, title, description, input schema, annotations), last', async () => {
-    expect(TOOLS.slice(-LINK_TOOLS.length).map(t => t.name)).toEqual(linksCanonical.map(t => t.name));
+  it('kaption-links.MCP.10 — are the pinned kaptionai definitions, verbatim (name, title, description, input schema, annotations), before manage_groups', async () => {
+    expect(TOOLS.slice(-LINK_TOOLS.length - groupAdminCanonical.length, -groupAdminCanonical.length).map(t => t.name)).toEqual(linksCanonical.map(t => t.name));
     expect(LINK_TOOLS).toEqual(linksCanonical.map(t => t.name));
     // getToolsForMCP() is the form kext's generate-webmcp-tools.mjs reads: exactly the pinned file.
     const exported = getToolsForMCP();
@@ -708,5 +710,172 @@ describe('kaption-links.MCP the Kaption Links tools on the hub', () => {
     }
     expect(owner).toHaveLength(4);
     await mcp.client.close();
+  });
+});
+
+describe('mcp-group-admin manage_groups and extended manage_communities on the hub', () => {
+  it('mcp-group-admin.TOOLS.1-5 — manage_groups is the pinned definition verbatim (last) and matches listTools()', async () => {
+    expect(TOOLS.slice(-groupAdminCanonical.length).map(t => t.name)).toEqual(['manage_groups']);
+    const want = (groupAdminCanonical as any[])[0];
+    const got = getToolsForMCP().find(t => t.name === 'manage_groups')!;
+    expect(got).toEqual(want);
+    expect(got.annotations).toEqual({
+      title: 'Manage WhatsApp groups',
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    });
+    const bridge = new Bridge();
+    fakeExtension(bridge, 'sess_owner', { group_admin: true });
+    const mcp = await connectClient(bridge);
+    const listed = (await mcp.client.listTools()).tools.find(t => t.name === 'manage_groups')!;
+    expect(listed.title).toBe(want.title);
+    expect(listed.description).toBe(want.description);
+    expect(listed.annotations).toEqual(want.annotations);
+    expect(withoutClosedObjects(listed.inputSchema)).toEqual(withoutClosedObjects(want.inputSchema));
+    await mcp.client.close();
+  });
+
+  it('mcp-group-admin.FLAG.3 — group_admin shows manage_groups and manage_communities; existing channels_communities behavior is preserved when group_admin is absent/false', () => {
+    expect([...visibleManageTools([{ group_admin: true }])]).toEqual(['manage_communities', 'manage_groups']);
+    expect([...visibleManageTools([{ group_admin: false }])]).toEqual([]);
+    expect([...visibleManageTools([{ channels_communities: true }])]).toEqual(CHANNEL_TOOLS);
+    expect([...visibleManageTools([{ channels_communities: true, group_admin: false }])]).toEqual(CHANNEL_TOOLS);
+    expect([...visibleManageTools([{ channels_communities: true, group_admin: true }])]).toEqual([...CHANNEL_TOOLS, 'manage_groups']);
+    expect([...visibleManageTools([{ manage_kaption: true, business_agent: true, plans: true, scheduled_status: true, export_chat: true, kaption_links: true }])]).not.toContain('manage_groups');
+    expect(readManageFeatures({ group_admin: true, local_send: true })).toEqual({ group_admin: true });
+    expect(readManageFeatures({ group_admin: false })).toEqual({ group_admin: false });
+    expect(readManageFeatures({ group_admin: 'true' })).toEqual({});
+  });
+
+  it('mcp-group-admin.FLAG.3 — hidden when absent/false; appears with list_changed when true; routes to the account with group_admin', async () => {
+    const bridge = new Bridge();
+    const mcp = await connectClient(bridge);
+    const old = fakeExtension(bridge, 'sess_old', { local_send: true, manage_kaption: true });
+    const off = fakeExtension(bridge, 'sess_off', { group_admin: false });
+    await flush();
+    expect(await mcp.names()).not.toContain('manage_groups');
+    expect(await mcp.names()).not.toContain('manage_communities');
+    const hidden: any = await mcp.client.callTool({ name: 'manage_groups', arguments: { action: 'list_join_requests', id: '120363000000000001@g.us' } });
+    expect(hidden.isError).toBe(true);
+
+    const changes = mcp.changed.tools;
+    const owner = fakeExtension(bridge, 'sess_owner', { group_admin: true });
+    await flush();
+    const after = await mcp.names();
+    expect(after).toContain('manage_groups');
+    expect(after).toContain('manage_communities');
+    expect(after).not.toContain('manage_channels');
+    expect(mcp.changed.tools).toBeGreaterThan(changes);
+
+    // Another account with only channels_communities becomes most recently active; group_admin calls still route to owner.
+    const chOwner = fakeExtension(bridge, 'sess_ch', { channels_communities: true });
+    await flush();
+
+    const ref = 'a'.repeat(64);
+    const groupCalls: Array<Record<string, unknown>> = [
+      { action: 'create', name: 'Test group', members: ['15555550101@c.us'] },
+      { action: 'add_members', id: '120363000000000001@g.us', members: ['15555550101@c.us'] },
+      { action: 'remove_members', id: '120363000000000001@g.us', members: ['15555550101@c.us'], confirmation_token: 'tok_1' },
+      { action: 'promote', id: '120363000000000001@g.us', members: ['15555550101@c.us'] },
+      { action: 'demote', id: '120363000000000001@g.us', members: ['15555550101@c.us'] },
+      { action: 'list_join_requests', id: '120363000000000001@g.us' },
+      { action: 'approve_join_requests', id: '120363000000000001@g.us', members: ['15555550101@c.us'] },
+      { action: 'reject_join_requests', id: '120363000000000001@g.us', members: ['15555550101@c.us'] },
+      { action: 'set_name', id: '120363000000000001@g.us', name: 'Renamed' },
+      { action: 'set_description', id: '120363000000000001@g.us', description: '' },
+      { action: 'set_photo', id: '120363000000000001@g.us', attachment: { ref } },
+      { action: 'set_photo', id: '120363000000000001@g.us', attachment: { name: 'icon.png', mime: 'image/png', size: 3, dataB64: 'YWJj' } },
+      { action: 'set_photo', id: '120363000000000001@g.us', remove: true },
+      { action: 'set_settings', id: '120363000000000001@g.us', send: 'admins', edit_info: 'admins', approval_mode: true, disappearing: '7d' },
+      { action: 'get_invite_link', id: '120363000000000001@g.us' },
+      { action: 'reset_invite_link', id: '120363000000000001@g.us', confirmation_token: 'tok_2' },
+      { action: 'leave', id: '120363000000000001@g.us', confirmation_token: 'tok_3' },
+    ];
+    for (const args of groupCalls) {
+      const res: any = await mcp.client.callTool({ name: 'manage_groups', arguments: args });
+      expect(res.isError).toBeFalsy();
+    }
+    expect(owner).toHaveLength(groupCalls.length);
+    expect(chOwner).toEqual([]);
+    expect(old).toEqual([]);
+    expect(off).toEqual([]);
+
+    // Community admin actions prefer the group_admin account; announce prefers channels_communities.
+    const commAdminRes: any = await mcp.client.callTool({
+      name: 'manage_communities',
+      arguments: { action: 'deactivate', id: '120363000000000002@g.us', confirmation_token: 'tok_4' },
+    });
+    expect(commAdminRes.isError).toBeFalsy();
+    expect(owner).toHaveLength(groupCalls.length + 1);
+    expect(owner[owner.length - 1]).toEqual({
+      method: 'manage_communities',
+      params: { action: 'deactivate', id: '120363000000000002@g.us', confirmation_token: 'tok_4' },
+    });
+
+    const announceRes: any = await mcp.client.callTool({
+      name: 'manage_communities',
+      arguments: { action: 'announce', id: '120363000000000002@g.us', text: 'Hello' },
+    });
+    expect(announceRes.isError).toBeFalsy();
+    expect(chOwner).toEqual([{ method: 'manage_communities', params: { action: 'announce', id: '120363000000000002@g.us', text: 'Hello' } }]);
+
+    // Schema validation refuses invalid actions, >50 members, invalid settings, invalid MIME/URL attachments, empty/oversized names.
+    for (const [name, args] of [
+      ['manage_groups', { action: 'delete', id: '120363000000000001@g.us' }],
+      ['manage_groups', { action: 'promote', id: '120363000000000001@g.us', members: Array(51).fill('15555550101@c.us') }],
+      ['manage_groups', { action: 'set_name', id: '120363000000000001@g.us', name: '' }],
+      ['manage_groups', { action: 'set_name', id: '120363000000000001@g.us', name: 'x'.repeat(101) }],
+      ['manage_groups', { action: 'set_description', id: '120363000000000001@g.us', description: 'x'.repeat(2049) }],
+      ['manage_groups', { action: 'set_settings', id: '120363000000000001@g.us', disappearing: '30d' }],
+      ['manage_groups', { action: 'set_settings', id: '120363000000000001@g.us', send: 'nobody' }],
+      ['manage_groups', { action: 'set_photo', id: '120363000000000001@g.us', attachment: { url: 'https://example.com/a.jpg' } }],
+      ['manage_groups', { action: 'set_photo', id: '120363000000000001@g.us', attachment: { name: 'a.gif', mime: 'image/gif', size: 3, dataB64: 'YWJj' } }],
+      ['manage_groups', { action: 'set_photo', id: '120363000000000001@g.us', attachment: { ref, path: '/tmp/a.png' } }],
+      ['manage_communities', { action: 'promote', id: '120363000000000002@g.us', members: Array(51).fill('15555550101@c.us') }],
+      ['manage_communities', { action: 'set_photo', id: '120363000000000002@g.us', attachment: { url: 'https://example.com/a.jpg' } }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const bad: any = await mcp.client.callTool({ name, arguments: args });
+      expect(bad.isError).toBe(true);
+    }
+    expect(owner).toHaveLength(groupCalls.length + 1);
+    expect(chOwner).toHaveLength(1);
+    await mcp.client.close();
+  });
+
+  it('mcp-group-admin.FLAG.3 — handshake features.group_admin flows over WebSocket to bridge and relay clients', async () => {
+    jest.resetModules();
+    const { createWebSocketServer } = require('../wsServer');
+    const { Bridge: HubBridge } = require('../bridge');
+    const { SessionManager } = require('../auth');
+    const sessions = new SessionManager();
+    const session = { id: 'sess_ga', token: 't'.repeat(64) };
+    jest.spyOn(sessions, 'validateSession').mockResolvedValue(session as any);
+    const bridge = new HubBridge();
+    const token = 'r'.repeat(64);
+    const wss = await createWebSocketServer(bridge, token, sessions, 0);
+    const port = (wss.address() as AddressInfo).port;
+    const relay = new WebSocket(`ws://127.0.0.1:${port}`);
+    const relayMsgs: any[] = [];
+    relay.on('message', d => relayMsgs.push(JSON.parse(String(d))));
+    await new Promise(r => relay.on('open', r));
+    relay.send(JSON.stringify({ method: 'relay_connect', params: { auth_token: token } }));
+    await flush();
+
+    const ext = new WebSocket(`ws://127.0.0.1:${port}`, { origin: 'chrome-extension://abc' });
+    await new Promise(r => ext.on('open', r));
+    ext.send(JSON.stringify({ jsonrpc: '2.0', method: 'handshake', params: {
+      auth: { session_token: session.token, session_id: session.id },
+      session: { phone: '17373427172', pushname: 'owner-test' },
+      features: { local_send: true, group_admin: true },
+    } }));
+    await new Promise(r => setTimeout(r, 150));
+    expect(bridge.manageFeatures).toEqual([{ group_admin: true }]);
+    const last = relayMsgs.filter(m => m.method === 'extension_status').pop();
+    expect(last.params.extensions[0]).toMatchObject({ features: { group_admin: true } });
+    ext.close(); relay.close();
+    await flush();
+    await new Promise(r => wss.close(r));
   });
 });

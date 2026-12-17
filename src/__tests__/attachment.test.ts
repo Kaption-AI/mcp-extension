@@ -33,3 +33,16 @@ it('schemas enforce exclusive ref/base64/path and advertise create_attachment_up
  expect(parse({ref,path:'/tmp/file.pdf'})).toBe(false);expect(parse({url:'https://example.com'})).toBe(false);
  expect(TOOLS.some(t=>t.name==='create_attachment_upload')).toBe(true);
 });
+it('mcp-group-admin.TOOLS.5 local path resolves to uploaded ref for manage_groups and manage_communities set_photo',async()=>{
+ const pngPath=join(dir,'avatar.png');await writeFile(pngPath,'pngdata');
+ const pdfPath=join(dir,'doc.pdf');await writeFile(pdfPath,'pdfdata');
+ for(const method of ['manage_groups','manage_communities']){
+  const create=jest.fn(async()=>slot),fetcher=jest.fn(async()=>new Response(null,{status:204}));
+  const result=await resolveLocalAttachment(method,{action:'set_photo',id:'120363000000000001@g.us',attachment:{path:pngPath}},create,fetcher as any);
+  expect(create).toHaveBeenCalledWith({name:'avatar.png',mime:'image/png',size:7});
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(result).toEqual({action:'set_photo',id:'120363000000000001@g.us',attachment:{ref}});
+  await expect(resolveLocalAttachment(method,{action:'set_name',id:'120363000000000001@g.us',attachment:{path:pngPath}},create,fetcher as any)).rejects.toThrow('paths require set_photo');
+  await expect(resolveLocalAttachment(method,{action:'set_photo',id:'120363000000000001@g.us',attachment:{path:pdfPath}},create,fetcher as any)).rejects.toThrow('photo must be image/jpeg, image/png, or image/webp');
+ }
+});

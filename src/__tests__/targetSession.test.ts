@@ -14,7 +14,7 @@ jest.mock('../updateCheck', () => ({
   checkForUpdates: () => {},
 }));
 
-const FEATURES = { manage_kaption: true, business_agent: true, plans: true, local_send: true, scheduled_status: true, channels_communities: true, credits_simple: false, kaption_links: true };
+const FEATURES = { manage_kaption: true, business_agent: true, plans: true, local_send: true, scheduled_status: true, channels_communities: true, credits_simple: false, kaption_links: true, group_admin: true };
 
 function account(bridge: Bridge, sessionId: string, phone: string) {
   const calls: Array<{ method: string; params: any }> = [];
@@ -76,6 +76,9 @@ describe('mcp.LOCAL_HUB.4 target_session on every tool that reaches an account',
     // kaption-links.MCP.10 — the Links tools follow mcp.LOCAL_HUB.4 too.
     ['list_tracked_links', {}],
     ['get_link_clicks', { link: 'l_0123456789abcdef' }],
+    // mcp-group-admin.TOOLS.1 — manage_groups and manage_communities follow mcp.LOCAL_HUB.4 too.
+    ['manage_groups', { action: 'list_join_requests', id: '120363000000000001@g.us' }],
+    ['manage_communities', { action: 'list_join_requests', id: '120363000000000002@g.us' }],
   ])('%s runs on the session asked for, not the last one used', async (name, args) => {
     const { client, a, b } = await hub();
     // The other number is used last, so routing by "most recent" would pick it.

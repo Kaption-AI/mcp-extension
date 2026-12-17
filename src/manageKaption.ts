@@ -44,6 +44,9 @@ export interface ManageFeatures {
   /** mcp-manage-send-limits.FLAG.2 — MCP_MANAGE_SEND_LIMITS on for this account (the settings tools' descriptions
    * mention the Confirm step; no tool of its own, sendLimits.ts). */
   manage_send_limits?: boolean;
+  /** mcp-group-admin.FLAG.3 — MCP_GROUP_ADMIN on for this account (manage_groups and extended manage_communities
+   * admin actions). */
+  group_admin?: boolean;
 }
 
 /** mcp-manage-kaption.LIST.2 — which `features` key shows each tool. */
@@ -71,11 +74,23 @@ export const MANAGE_TOOL_FEATURE: Readonly<Record<string, keyof ManageFeatures>>
   create_tracked_links: 'kaption_links',
   list_tracked_links: 'kaption_links',
   get_link_clicks: 'kaption_links',
+  manage_groups: 'group_admin',
 });
 
 export const MANAGE_KAPTION_TOOLS: readonly string[] = Object.freeze(Object.keys(MANAGE_TOOL_FEATURE));
 
-const FEATURE_KEYS: Array<keyof ManageFeatures> = ['manage_kaption', 'business_agent', 'plans', 'scheduled_status', 'channels_communities', 'export_chat', 'credits_simple', 'reply_to', 'query_incremental', 'kaption_links', 'manage_send_limits'];
+const FEATURE_KEYS: Array<keyof ManageFeatures> = ['manage_kaption', 'business_agent', 'plans', 'scheduled_status', 'channels_communities', 'export_chat', 'credits_simple', 'reply_to', 'query_incremental', 'kaption_links', 'manage_send_limits', 'group_admin'];
+
+/** Tools unlocked by an additional feature key besides MANAGE_TOOL_FEATURE (any true shows the tool). */
+const EXTRA_TOOL_FEATURES: Readonly<Record<string, ReadonlyArray<keyof ManageFeatures>>> = Object.freeze({
+  manage_communities: ['group_admin'],
+});
+
+/** mcp-group-admin.TOOLS.3 — manage_communities actions added under MCP_GROUP_ADMIN. */
+const COMMUNITY_GROUP_ADMIN_ACTIONS = new Set([
+  'set_name', 'set_description', 'set_photo', 'promote', 'demote',
+  'list_join_requests', 'approve_join_requests', 'reject_join_requests', 'deactivate',
+]);
 
 /** Only booleans are kept; anything else (missing, "yes", 1) is unknown, which counts as no. */
 export function readManageFeatures(features: unknown): ManageFeatures {
@@ -96,9 +111,25 @@ export function visibleManageTools(accounts: Array<ManageFeatures | null | undef
   const visible = new Set<string>();
   for (const name of MANAGE_KAPTION_TOOLS) {
     const key = MANAGE_TOOL_FEATURE[name];
-    if (accounts.some(a => a?.[key] === true)) visible.add(name);
+    const extras = EXTRA_TOOL_FEATURES[name];
+    if (accounts.some(a => a?.[key] === true || extras?.some(k => a?.[k] === true))) visible.add(name);
   }
   return visible;
+}
+
+/**
+ * mcp-manage-kaption.LIST.2, mcp-group-admin.FLAG.3 — ordered feature keys to look up when routing a gated tool
+ * call without an explicit target_session.
+ */
+export function toolFeaturesForCall(toolName: string, params?: Record<string, unknown>): Array<keyof ManageFeatures> {
+  const primary = MANAGE_TOOL_FEATURE[toolName];
+  if (!primary) return [];
+  const extras = EXTRA_TOOL_FEATURES[toolName];
+  if (!extras) return [primary];
+  if (toolName === 'manage_communities' && typeof params?.action === 'string' && COMMUNITY_GROUP_ADMIN_ACTIONS.has(params.action)) {
+    return ['group_admin', primary];
+  }
+  return [primary, ...extras];
 }
 
 /** The extension's answer as JSON: an object as is, a JSON string parsed, an MCP text result's JSON parsed. */

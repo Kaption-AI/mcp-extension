@@ -1,4 +1,4 @@
-import { resolveLocalAttachment } from './attachment';
+import { LOCAL_ATTACHMENT_METHODS, resolveLocalAttachment } from './attachment';
 import WebSocket from 'ws';
 import { Bridge, PROGRESS_IDLE_MS, PROGRESS_MAX_MS, UnknownSessionError } from './bridge';
 import type { ToolBridge, ToolCallResult, SessionInfo } from './bridge';
@@ -219,7 +219,7 @@ export class RelayBridge implements ToolBridge {
       throw new Error('Not connected to Kaption AI MCP hub');
     }
 
-    if (['send_message', 'manage_scheduled_messages'].includes(method) && params.attachment != null) params = await resolveLocalAttachment(method, params, async metadata => {
+    if (LOCAL_ATTACHMENT_METHODS.includes(method) && params.attachment != null) params = await resolveLocalAttachment(method, params, async metadata => {
       const slot = await this.callTool('create_attachment_upload', metadata, targetSessionId, client);
       targetSessionId = slot.source?.sessionId ?? targetSessionId;
       return slot.data;
